@@ -108,6 +108,7 @@ class HomeView extends HTMLElement {
       <div class="h-cols">
         <section aria-labelledby="h-today"><h2 id="h-today">Today</h2>
           <p class="h-sum" data-r="sum" aria-live="polite"></p>
+          <button type="button" class="h-link" data-r="retry" hidden>Try again</button>
           <ul class="h-rows" data-r="tasks"></ul>
           <button type="button" class="h-link" data-r="all" hidden></button>
           <ul class="h-rows" data-r="events" hidden></ul>
@@ -136,6 +137,7 @@ class HomeView extends HTMLElement {
     this.r = {};
     this.querySelectorAll('[data-r]').forEach(n => { this.r[n.dataset.r] = n; });
     this.r.nedit.onclick = () => window.openAnnouncementModal();
+    this.r.retry.onclick = () => this.loadTasks();
     this.r.all.onclick = () => window.switchTab('todo');
     this.r.kopen.onclick = () => window.switchTab('kitchen');
     this.r.mopen.onclick = () => window.switchTab('kitchen');
@@ -305,6 +307,7 @@ class HomeView extends HTMLElement {
     } catch (e) {
       this.tasks = [];
       this.taskError = true;
+      this.loadedAt = 0;   // so the next visit refetches
     }
     this.drawTasks();
     this.drawSummary();
@@ -331,7 +334,8 @@ class HomeView extends HTMLElement {
   }
 
   drawSummary() {
-    if (this.taskError) { this.r.sum.textContent = 'Your tasks didn’t load. Reload the page to try again.'; return; }
+    this.r.retry.hidden = !this.taskError;
+    if (this.taskError) { this.r.sum.textContent = 'Your tasks didn’t load.'; return; }
     const open = this.tasks.filter(t => !this.doneIds.has(t.id));
     const late = open.filter(t => t.late).length;
     const parts = [open.length ? plural(open.length, 'task') : 'Nothing due today'];
@@ -384,6 +388,7 @@ class HomeView extends HTMLElement {
       getJson('/api/homepage').catch(() => null),
       getJson('/api/media/files?library=default').catch(() => [])
     ]);
+    if (!doc) this.loadedAt = 0;   // failed: refetch on the next visit
     this.announcement = doc && doc.announcement;
     this.photos = Array.isArray(files) ? files.filter(f => IMAGE_RE.test(f.filename)) : [];
     this.photoAt = Math.floor(Math.random() * this.photos.length);
@@ -479,7 +484,7 @@ class HomeView extends HTMLElement {
 
   async loadPages() {
     let pages = [];
-    try { pages = (await getJson('/api/pages')).pages || []; } catch (e) { /* the built-in tiles still work */ }
+    try { pages = (await getJson('/api/pages')).pages || []; } catch (e) { this.loadedAt = 0; /* the built-in tiles still work; refetch next visit */ }
     const guest = this.me.role === 'guest';
     const built = this.isAdmin
       ? [['todo', 'Tasks'], ['projects', 'Projects'], ['tools', 'Scripts']]
