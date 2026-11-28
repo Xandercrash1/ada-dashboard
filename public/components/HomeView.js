@@ -428,8 +428,13 @@ class HomeView extends HTMLElement {
     const cap = this.r.pcap;
     cap.hidden = false;
     let added = 0, failed = 0;
+    const skipped = [];
+    // Server JSON limit is 50mb and base64 adds a third, so keep files under ~36MB.
+    const MAX_BYTES = 35 * 1024 * 1024;
     for (const file of files) {
-      cap.textContent = `Adding ${files.length === 1 ? 'your photo' : `photo ${added + failed + 1} of ${files.length}`}…`;
+      cap.textContent = `Adding ${files.length === 1 ? 'your photo' : `photo ${added + failed + skipped.length + 1} of ${files.length}`}…`;
+      if (!IMAGE_RE.test(file.name) || (file.type && !file.type.startsWith('image/'))) { skipped.push(`${file.name} (not a JPG, PNG, WebP, GIF or AVIF image)`); continue; }
+      if (file.size > MAX_BYTES) { skipped.push(`${file.name} (over 35 MB)`); continue; }
       try {
         const base64 = await new Promise((ok, no) => {
           const rd = new FileReader();
@@ -447,8 +452,11 @@ class HomeView extends HTMLElement {
       } catch (e) { failed++; }
     }
     this.r.file.value = '';
-    cap.textContent = failed ? `${plural(failed, 'photo')} didn’t upload. Try a JPG or PNG, or a smaller file.` : '';
-    cap.hidden = !failed;
+    const msgs = [];
+    if (skipped.length) msgs.push(`Skipped ${skipped.join(', ')}.`);
+    if (failed) msgs.push(`${plural(failed, 'photo')} didn’t upload. Try a JPG or PNG, or a smaller file.`);
+    cap.textContent = msgs.join(' ');
+    cap.hidden = !msgs.length;
     if (!added) return;
     const fresh = await getJson('/api/media/files?library=default').catch(() => null);
     if (Array.isArray(fresh)) {
