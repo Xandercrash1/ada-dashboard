@@ -177,11 +177,20 @@ class HomeView extends HTMLElement {
   // Shown only when something is waiting; approved ones join the nightly builder's oldest-first queue.
   async loadProposals() {
     let list = [];
-    try { list = await getJson('/api/loop/proposals'); } catch (e) { /* no card */ }
+    let failed = false;
+    try { list = await getJson('/api/loop/proposals'); } catch (e) { failed = true; }
     if (!Array.isArray(list)) list = [];
+    if (failed) {
+      this.r.props.hidden = false;
+      this.r.psum.textContent = 'Couldn’t load ideas';
+      this.r.prows.replaceChildren();
+      return;
+    }
     this.r.props.hidden = !list.length;
     if (!list.length) return;
-    this.r.psum.textContent = list.length === 1 ? '1 idea waiting for a yes or no' : `${list.length} ideas waiting for a yes or no`;
+    this.r.psum.textContent = list.length === 1 ? '1 idea waiting for a yes or no'
+      : list.length > 8 ? `${list.length} ideas waiting for a yes or no. Showing 8 of ${list.length}`
+      : `${list.length} ideas waiting for a yes or no`;
     this.r.prows.replaceChildren(...list.slice(0, 8).map(t => {
       const li = el('li', 'h-event'), box = el('div', '');
       box.style.display = 'grid'; box.style.gap = '4px'; box.style.width = '100%';
