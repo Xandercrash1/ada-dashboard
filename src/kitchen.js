@@ -198,8 +198,17 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
   function shopping(d, t) {
     const until = R.addDays(t, 7), out = new Map();
     const want = (name, qty, unit, why) => {
-      const k = R.keyOf(name); const cur = out.get(k);
-      if (cur) { cur.why = [...new Set(cur.why.concat(why))]; if (cur.unit === unit) cur.qty = R.round2(cur.qty + qty); } else out.set(k, { name, qty: R.round2(qty), unit, why: [why] });
+      // One list of lines per ingredient; amounts merge when the units match or convert, else a separate line is kept.
+      const k = R.keyOf(name); const lines = out.get(k) || [];
+      let hit = null, add = qty;
+      for (const l of lines) {
+        if (l.unit === unit) { hit = l; break; }
+        const c = R.convert(qty, unit, l.unit);
+        if (c != null) { hit = l; add = c; break; }
+      }
+      if (hit) { hit.why = [...new Set(hit.why.concat(why))]; hit.qty = R.round2(hit.qty + add); }
+      else lines.push({ name, qty: R.round2(qty), unit, why: [why] });
+      out.set(k, lines);
     };
     // Walk the planned meals in date order against a shrinking copy of the inventory.
     let pool = d.items.map((i) => ({ ...i }));
@@ -211,7 +220,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       for (const m of pc.missing) want(m.ingredient, m.short != null ? m.short : m.qty, m.unit, `${r.name} (${p.date.slice(5)})`);
     }
     for (const it of d.items.filter(R.isLow)) want(it.name, Math.max(0, R.round2((it.lowAt || 0) * 2 - it.qty)), it.unit, 'running low');
-    return [...out.values()];
+    return [...out.values()].flat();   // same-name lines stay together
   }
 
   function stateView(d, req) {

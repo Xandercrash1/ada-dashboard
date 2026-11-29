@@ -140,6 +140,30 @@ test('cooking: preview asks about missing items, apply with bought/skip deducts 
   } finally { s.close(); }
 });
 
+test('shopping: compatible units are summed, incompatible units keep separate lines, low-stock tops up', async () => {
+  const { s, call } = server();
+  try {
+    const mk = async (name, ingredients) => (await call('POST', '/recipes', { name, servings: 2, ingredients })).body.recipe.id;
+    const a = await mk('A', [{ name: 'milk', qty: 1, unit: 'cup' }, { name: 'tomato', qty: 1, unit: 'lb' }, { name: 'flour', qty: 2, unit: 'cup' }]);
+    const b = await mk('B', [{ name: 'milk', qty: 8, unit: 'tbsp' }, { name: 'tomato', qty: 1, unit: 'can' }]);
+    await call('POST', '/plan', { date: '2026-11-24', meal: 'dinner', recipeId: a });
+    await call('POST', '/plan', { date: '2026-11-25', meal: 'dinner', recipeId: b });
+    await call('POST', '/items', { name: 'flour', qty: 1, unit: 'cup', lowAt: 1, location: 'pantry' });
+    const list = (await call('GET', '/state')).body.shopping;
+    const milk = list.filter((x) => x.name === 'milk');
+    assert.strictEqual(milk.length, 1);
+    assert.strictEqual(milk[0].qty, 1.5);   // 1 cup + 8 tbsp (0.5 cup)
+    const tom = list.filter((x) => x.name === 'tomato');
+    assert.strictEqual(tom.length, 2);
+    assert.deepStrictEqual(tom.map((x) => x.unit).sort(), ['can', 'lb']);
+    assert.strictEqual(list.indexOf(tom[1]), list.indexOf(tom[0]) + 1);   // same-name lines together
+    const flour = list.filter((x) => x.name === 'flour');
+    assert.strictEqual(flour.length, 1);
+    assert.strictEqual(flour[0].qty, 2);   // 1 short for the recipe + 1 low-stock top-up
+    assert.ok(flour[0].why.includes('running low') && flour[0].why.includes('A (11-24)'));
+  } finally { s.close(); }
+});
+
 test('assistant: block applied by the server, a cook with something missing turns into a question', async () => {
   const replies = [
     'Got it, adding those.\n<kitchen>{"add":[{"name":"Ground beef","qty":1,"unit":"lb","location":"fridge","category":"ground_meat"},{"name":"Spaghetti","qty":1,"unit":"box","location":"pantry"}],"recipe":{"name":"Spaghetti bolognese","servings":4,"ingredients":[{"name":"ground beef","qty":1,"unit":"lb"},{"name":"spaghetti","qty":1,"unit":"box"},{"name":"crushed tomatoes","qty":1,"unit":"can"}]}}</kitchen>',
