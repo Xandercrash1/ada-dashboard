@@ -50,6 +50,17 @@ test('planCook: soonest-expiring first, missing, short and unsure', () => {
   const short = R.planCook({ ingredients: [{ name: 'soy sauce', qty: 1, unit: 'cup' }] }, items);
   assert.strictEqual(short.missing[0].short, 0.38);   // 16 tbsp needed, 10 on hand: 6 tbsp short, in the recipe's unit (cups)
 });
+test('planCook: with a date, expired items are flagged and used last', () => {
+  const items = [
+    { id: 'old', name: 'Chicken breast', qty: 1, unit: 'lb', expiresOn: '2026-11-20' },
+    { id: 'new', name: 'Chicken breast', qty: 2, unit: 'lb', expiresOn: '2026-12-30' },
+  ];
+  const r = { ingredients: [{ name: 'chicken breast', qty: 1, unit: 'lb' }] };
+  const p = R.planCook(r, items, 1, '2026-11-24');
+  assert.deepStrictEqual(p.uses.map((u) => [u.itemId, u.expired]), [['new', undefined]]);
+  const big = R.planCook({ ingredients: [{ name: 'chicken breast', qty: 2.5, unit: 'lb' }] }, items, 1, '2026-11-24');
+  assert.deepStrictEqual(big.uses.map((u) => [u.itemId, u.expired]), [['new', undefined], ['old', true]]);
+});
 test('home card: only items on their last good day', async () => {
   const { s, call } = server();
   try {

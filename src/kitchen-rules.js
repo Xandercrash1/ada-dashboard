@@ -128,17 +128,19 @@ const isAssumed = (name) => ASSUMED.has(keyOf(name)) || ASSUMED.has(String(name 
  *   missing: nothing on hand matches, or what's on hand isn't enough (short = how much more is needed)
  *   unsure: something matches but its unit can't be compared (e.g. recipe says 2 cups, inventory says 1 bag)
  */
-function planCook(recipe, items, scale = 1) {
+function planCook(recipe, items, scale = 1, today = null) {
   const uses = [], missing = [], unsure = [];
+  // With a date given, expired items are used last and their uses are flagged expired: true.
+  const isExp = (i) => !!today && !!i.expiresOn && String(i.expiresOn) < today;
   const left = new Map(items.map((i) => [i.id, i.qty]));
   for (const ing of recipe.ingredients || []) {
     if (isAssumed(ing.name)) continue;
     const need0 = (Number(ing.qty) || 0) * scale;
     const cands = items.map((i) => ({ i, s: matchScore(ing.name, i.name) })).filter((c) => c.s > 0)
-      .sort((x, y) => y.s - x.s || String(x.i.expiresOn || '9999').localeCompare(String(y.i.expiresOn || '9999')));
+      .sort((x, y) => y.s - x.s || (isExp(x.i) - isExp(y.i)) || String(x.i.expiresOn || '9999').localeCompare(String(y.i.expiresOn || '9999')));
     if (!cands.length) { missing.push({ ingredient: ing.name, qty: need0, unit: ing.unit || '' }); continue; }
     if (!need0) {   // "a pinch", "to taste": uses a little, deducts nothing
-      uses.push({ ingredient: ing.name, itemId: cands[0].i.id, itemName: cands[0].i.name, take: 0, unit: cands[0].i.unit, leftAfter: left.get(cands[0].i.id), note: 'no amount given' });
+      uses.push({ ingredient: ing.name, itemId: cands[0].i.id, itemName: cands[0].i.name, take: 0, unit: cands[0].i.unit, leftAfter: left.get(cands[0].i.id), note: 'no amount given', ...(isExp(cands[0].i) ? { expired: true } : {}) });
       continue;
     }
     let need = need0, comparable = false;
@@ -149,7 +151,7 @@ function planCook(recipe, items, scale = 1) {
       comparable = true;
       const take = Math.min(have, needInItem);
       left.set(i.id, have - take);
-      uses.push({ ingredient: ing.name, itemId: i.id, itemName: i.name, take: round2(take), unit: i.unit, leftAfter: round2(have - take) });
+      uses.push({ ingredient: ing.name, itemId: i.id, itemName: i.name, take: round2(take), unit: i.unit, leftAfter: round2(have - take), ...(isExp(i) ? { expired: true } : {}) });
       need -= convert(take, i.unit, ing.unit);
       if (need <= 1e-9) break;
     }

@@ -164,7 +164,7 @@
     const c = S.cook; if (!c) return '';
     const p = c.preview;
     const rows = [];
-    if (p.uses.length) rows.push(`<h4 class="text-sm font-semibold mt-2">Comes out of your kitchen</h4><ul class="text-sm space-y-0.5">${p.uses.map((u) => `<li>${esc(u.itemName)}: ${u.take ? amount(u.take, u.unit) : 'a little'} <span class="text-gray-500">(${amount(u.leftAfter, u.unit)} left)</span></li>`).join('')}</ul>`);
+    if (p.uses.length) rows.push(`<h4 class="text-sm font-semibold mt-2">Comes out of your kitchen</h4><ul class="text-sm space-y-0.5">${p.uses.map((u) => `<li>${esc(u.itemName)}: ${u.take ? amount(u.take, u.unit) : 'a little'} <span class="text-gray-500">(${amount(u.leftAfter, u.unit)} left)</span>${u.expired ? ' <span class="text-red-600 dark:text-red-400 font-semibold">expired, toss it?</span>' : ''}</li>`).join('')}</ul>`);
     const ask = p.missing.map((m) => ({ ...m, kind: 'missing' })).concat(p.unsure.map((m) => ({ ...m, kind: 'unsure' })));
     if (ask.length) rows.push(`<h4 class="text-sm font-semibold mt-3 text-amber-600 dark:text-amber-400">Not in your inventory</h4>${ask.map((m, idx) => {
       const r = c.resolve[m.ingredient];

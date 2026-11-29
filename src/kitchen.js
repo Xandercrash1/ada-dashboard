@@ -179,7 +179,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
 
   // Cooking: preview by default; apply with resolve = { [ingredient]: 'skip' | { bought: qty, unit, location } }
   function cook(d, recipe, { scale = 1, resolve = {}, apply = false, planId = null }, who) {
-    const pre = R.planCook(recipe, d.items, scale);
+    const pre = R.planCook(recipe, d.items, scale, today());
     const open = pre.missing.concat(pre.unsure).filter((m) => !resolve[m.ingredient]);
     if (!apply || open.length) return { applied: false, ...pre, open: open.map((m) => m.ingredient) };
     // Things they did buy go in first (so the leftover stays on hand), then everything is taken out.
@@ -187,7 +187,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       const r = resolve[m.ingredient];
       if (r && typeof r === 'object' && r.bought != null) addItem(d, { name: m.ingredient, qty: Math.max(Number(r.bought) || 0, 0), unit: r.unit != null ? r.unit : m.unit, location: r.location }, who);
     }
-    const again = R.planCook(recipe, d.items, scale);
+    const again = R.planCook(recipe, d.items, scale, today());
     const used = again.uses.filter((u) => u.take > 0).map((u) => useItem(d, u.itemId, u.take, who, 'cooked')).filter(Boolean);
     const skipped = Object.keys(resolve).filter((k) => resolve[k] === 'skip');
     if (planId) { const p = d.plan.find((x) => x.id === planId); if (p) p.cooked = true; }
