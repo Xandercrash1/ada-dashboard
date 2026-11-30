@@ -11,6 +11,8 @@
  *                                     [--paid-with "<card/account name or id>"] [--force] --json
  *   node src/money-cli.js add-bill --name "Electric" [--amount 90] [--cycle monthly|yearly|weekly|months] [--every N]
  *                                  [--category utilities/electric] [--paid-with "<name or id>"] [--due-day 15] [--notes "…"] --json
+ *   node src/money-cli.js add-payback --task <task id> --amount 70.33 --paid-with "<account name or id>" --description "…" --json
+ *                                      (money someone owes back: checking off that task logs it as income/refund)
  *   node src/money-cli.js list [--month 2026-11] --json        (the month view: same as GET /api/money/month)
  *
  * --amount on add-expense is the money spent (a positive number). --account is an older name for --paid-with.
@@ -61,7 +63,16 @@ function run(argv, { dataDir } = {}) {
       return { code: r.status < 300 ? 0 : 1, out: r.body };
     });
   }
-  return { code: 1, out: { error: 'usage: money-cli.js add-expense|add-bill|list [options] --json' } };
+  if (cmd === 'add-payback') {
+    m.readSeeded();
+    return m.withLock(() => {
+      const acct = findAccount(m.read(), args['paid-with'] !== undefined ? args['paid-with'] : args.account);
+      if (acct.error || !acct.id) return { code: 1, out: { error: acct.error || 'unknown card/account' } };
+      const r = m.addExpectedPayback({ taskId: args.task, amount: args.amount, accountId: acct.id, description: args.description });
+      return { code: r.status < 300 ? 0 : 1, out: r.body };
+    });
+  }
+  return { code: 1, out: { error: 'usage: money-cli.js add-expense|add-bill|add-payback|list [options] --json' } };
 }
 
 if (require.main === module) {

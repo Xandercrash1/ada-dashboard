@@ -924,3 +924,52 @@ test('month plan: a cancelled subscription counts only in months before it was c
   assert.ok(!names('2026-11').includes('Gone'));
   assert.ok(names('2026-11').includes('Kept'));
 });
+
+// ---------------------------------------------------------------- expected paybacks (rule money-payback)
+test('expected paybacks: old store loads with []; add validates; CLI add-payback; rule logs one income/refund via completeLocked; twice = once; other task = nothing', () => {
+  const dir = freshDir();
+  const m = money.create({ dataDir: dir, clock: () => NOW });
+  assert.deepEqual(m.read().expectedPaybacks, []);
+  const s = m.read(); s.accounts.push({ id: 'chk', name: 'Checking', kind: 'checking' }); delete s.expectedPaybacks; m.write(s);
+  assert.deepEqual(m.read().expectedPaybacks, []);   // a store written without the key still loads
+  const bad = (o) => m.addExpectedPayback({ taskId: 't1', amount: 5, accountId: 'chk', description: 'Split', ...o }).status;
+  assert.deepEqual([bad({ amount: 0 }), bad({ amount: -3 }), bad({ accountId: 'nope' }), bad({ taskId: 7 }), bad({ description: '' })], [400, 400, 400, 400, 400]);
+  assert.equal(m.read().expectedPaybacks.length, 0);
+  // CLI
+  const cli = require('./money-cli');
+  const r = cli.run(['add-payback', '--task', 't-pay', '--amount', '70.33', '--paid-with', 'checking', '--description', 'Fake split third', '--json'], { dataDir: dir });
+  assert.equal(r.code, 0);
+  assert.deepEqual([r.out.payback.cents, r.out.payback.accountId, r.out.payback.receivedAt, r.out.payback.txId], [7033, 'chk', null, null]);
+  assert.equal(cli.run(['add-payback', '--task', 'x', '--amount', '1', '--paid-with', 'nope', '--description', 'd'], { dataDir: dir }).code, 1);
+  // the owed list shows on the month view until received
+  assert.deepEqual(money.summarize(m.read(), '2026-11', []).owed, [{ description: 'Fake split third', cents: 7033 }]);
+  // real completion path
+  const todoEngine = require('./todo-engine');
+  const taskAuto = require('./task-automation');
+  const tdir = freshDir();
+  const rd = (n) => { try { return JSON.parse(fs.readFileSync(path.join(tdir, n), 'utf8')); } catch (e) { return []; } };
+  const wr = (n, v) => fs.writeFileSync(path.join(tdir, n), JSON.stringify(v));
+  const store = { DATA_DIR: tdir, readTasks: () => rd('todo_tasks.json'), writeTasks: (t) => wr('todo_tasks.json', t), readCompleted: () => rd('todo_completed.json'), writeCompleted: (c) => wr('todo_completed.json', c) };
+  taskAuto.rules.clear();
+  taskAuto.register('money-payback', { onComplete: money.paybackRule(dir) });
+  const auto = taskAuto.create({ store, engine: todoEngine, dataDir: tdir });
+  const sched = (id) => ({ id, type: 'scheduled', name: id, project: 'Chores', dueDate: '2026-11-30' });
+  store.writeTasks([sched('t-other'), sched('t-pay')]);
+  auto.completeLocked(store.readTasks(), store.readTasks().find(t => t.id === 't-other'), { source: 'user' });
+  assert.equal(m.read().transactions.length, 0);   // non-matching task: nothing
+  assert.equal(m.read().expectedPaybacks[0].receivedAt, null);
+  auto.completeLocked(store.readTasks(), store.readTasks().find(t => t.id === 't-pay'), { source: 'user' });
+  let st = m.read();
+  assert.equal(st.transactions.length, 1);
+  const tx = st.transactions[0];
+  assert.deepEqual([tx.cents, tx.category, tx.accountId, tx.date, tx.description], [7033, 'income/refund', 'chk', money.nyDate(new Date()), 'Fake split third']);
+  assert.ok(st.expectedPaybacks[0].receivedAt && st.expectedPaybacks[0].txId === tx.id);
+  // twice: calling the rule again directly, and re-running the same completion, add nothing
+  money.paybackRule(dir)({ id: 't-pay' });
+  money.paybackRule(dir)({ id: 't-pay' });
+  assert.equal(m.read().transactions.length, 1);
+  // the month view counts it as money in, not spending; owed list now empty
+  const sum = money.summarize(m.read(), tx.date.slice(0, 7), []);
+  assert.deepEqual([sum.income, sum.spending, sum.owed], [7033, 0, []]);
+  taskAuto.rules.clear();
+});

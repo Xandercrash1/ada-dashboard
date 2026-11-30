@@ -61,6 +61,8 @@
     const rec = s.recurring.items.length ? `<div class="${card} text-sm"><div class="flex justify-between"><span class="font-semibold">Recurring (from Subscriptions)</span><span class="font-semibold">${esc(usd(s.recurring.monthlyCents))}/mo</span></div>
       <div class="mt-1 ${muted}">${s.recurring.items.map((i) => `${esc(i.name)} ${i.cents == null ? '(no price)' : esc(usd(i.cents)) + (i.cycle === 'yearly' ? '/yr' : '')}`).join(' · ')}</div>
       <div class="mt-1 ${muted}">Read-only list from the Subscriptions page; the charges themselves show up below once imported.</div></div>` : '';
+    const owed = (s.owed || []).length ? `<div class="${card} text-sm"><div class="flex justify-between"><span class="font-semibold">Owed to you</span><span class="font-semibold">${esc(usd(s.owed.reduce((a, o) => a + o.cents, 0)))}</span></div>
+      ${s.owed.map((o) => `<div class="mt-1 ${muted}">${esc(o.description)} ${esc(usd(o.cents))}</div>`).join('')}</div>` : '';
     const spendCats = s.categories.filter((c) => c.category !== 'income' && c.category !== 'transfer');
     const maxSpend = Math.max(1, ...spendCats.map((c) => -c.cents));
     const cats = s.categories.length ? s.categories.map((c) => {
@@ -77,7 +79,7 @@
       <td class="py-1.5 pr-3 text-right text-emerald-600 dark:text-emerald-400">${esc(usd(m.income))}</td><td class="py-1.5 pr-3 text-right text-rose-500">${esc(usd(m.spending))}</td><td class="py-1.5 text-right">${esc(usd(m.net))}</td></tr>`).join('');
     return `<div class="space-y-4">
       <div class="grid gap-3 sm:grid-cols-3">${tile('Income', s.income)}${tile('Spending', s.spending, 'Transfers and card payments left out')}${tile('Net', s.net, s.count + ' transactions')}</div>
-      ${cov}${rec}
+      ${cov}${owed}${rec}
       <div class="grid gap-4 lg:grid-cols-2">
         <div class="${card} overflow-x-auto"><div class="font-semibold mb-2">By category</div><table class="w-full text-sm">${cats}</table></div>
         <div class="${card} overflow-x-auto"><div class="font-semibold mb-2">Top merchants</div><table class="w-full text-sm">${merch}</table></div>

@@ -412,7 +412,8 @@ function summarize(store, month, subs) {
     return { name: String(s.name), cents: price, cycle: s.cycle === 'yearly' ? 'yearly' : 'monthly', monthlyCents: price == null ? null : (s.cycle === 'yearly' ? Math.round(price / 12) : price) };
   });
   const recurring = { items: recurringItems, monthlyCents: recurringItems.reduce((a, s) => a + (s.monthlyCents || 0), 0) };
-  return { month, ...monthTotals(inMonth), count: inMonth.length, categories, topMerchants, last12, coverage, recurring };
+  const owed = (store.expectedPaybacks || []).filter(p => !p.receivedAt).map(p => ({ description: p.description, cents: p.cents }));
+  return { month, ...monthTotals(inMonth), count: inMonth.length, categories, topMerchants, last12, coverage, recurring, owed };
 }
 
 // ---------------------------------------------------------------------------
@@ -647,6 +648,21 @@ function autopayRule(dataDir) {
   };
 }
 
+/**
+ * paybackRule(dataDir) -> onComplete(task). When Alex checks off a task that has an unreceived expected payback
+ * (store.expectedPaybacks, taskId = the task's id), logs it as money IN (income/refund) on its account and marks it
+ * received. Safe to run twice (a received payback is skipped). Never logs the amount. Takes only the money lock.
+ */
+function paybackRule(dataDir) {
+  return function moneyPayback(task) {
+    if (!task || typeof task.id !== 'string') return undefined;
+    const m = create({ dataDir });
+    if (!m.read().expectedPaybacks.some(p => p.taskId === task.id && !p.receivedAt)) return undefined;
+    m.withLock(() => m.receivePayback(task.id), { maxWaitMs: 1000 });
+    return undefined;
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Agent tool guard (Opus review S1)
 // ---------------------------------------------------------------------------
@@ -767,14 +783,14 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
     fs.chmodSync(dir, 0o700);
   }
   function fresh() {
-    return { store: STORE_MARKER, version: 1, accounts: [], transactions: [], profiles: [], recurring: [], variable: [],
+    return { store: STORE_MARKER, version: 1, accounts: [], transactions: [], profiles: [], recurring: [], variable: [], expectedPaybacks: [],
       rules: STARTER_RULES.map(([priority, pattern, category], i) => ({ id: `starter-${i + 1}`, priority, pattern, category, source: 'starter' })) };
   }
   function read() {
     let raw;
     try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return fresh(); throw e; }
     const s = JSON.parse(raw);   // a corrupt file throws: never overwrite it with an empty store
-    for (const k of ['accounts', 'transactions', 'profiles', 'rules', 'recurring', 'variable']) {
+    for (const k of ['accounts', 'transactions', 'profiles', 'rules', 'recurring', 'variable', 'expectedPaybacks']) {
       if (!Array.isArray(s[k])) s[k] = [];
       for (const r of s[k]) if (r && typeof r === 'object') delete r._;   // the per-record marker lives on disk only
     }
@@ -1130,6 +1146,47 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
     return { status: 201, body: { transaction: tx } };
   }
 
+  /**
+   * addExpectedPayback({ taskId, amount, accountId, description }) -> { status, body }. Money someone owes Alex back
+   * (e.g. a split bill): when the task `taskId` is checked off, the money-payback rule logs it as money IN.
+   * Runs inside the caller's withLock, like addManual.
+   */
+  function addExpectedPayback(b) {
+    const store = read();
+    const errors = [];
+    b = b || {};
+    if (typeof b.taskId !== 'string' || !b.taskId.trim()) errors.push('taskId is required');
+    const cents = toCents(b.amount);
+    if (cents === null || cents <= 0) errors.push('amount must be a positive number');
+    if (!b.accountId || !store.accounts.some(a => a.id === b.accountId)) errors.push('unknown card/account');
+    const description = typeof b.description === 'string' ? maskDigits(b.description).replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+    if (!description) errors.push('description is required');
+    if (errors.length) return { status: 400, body: { error: errors.join('; '), errors } };
+    const p = { id: newId('pay'), taskId: b.taskId.trim(), cents, accountId: b.accountId, description, createdAt: clock().toISOString(), receivedAt: null, txId: null };
+    store.expectedPaybacks.push(p);
+    write(store);
+    return { status: 201, body: { payback: p } };
+  }
+
+  /**
+   * receivePayback(taskId) -> { received: n }. For every unreceived payback of that task: one manual income/refund
+   * transaction (money in, dated today in New York), then receivedAt and txId on the payback. Idempotent: a payback
+   * already received is skipped. Runs inside the caller's withLock.
+   */
+  function receivePayback(taskId) {
+    let received = 0;
+    for (const p of read().expectedPaybacks.filter(x => x.taskId === taskId && !x.receivedAt)) {
+      const r = addManual({ date: nyDate(clock()), amount: p.cents / 100, accountId: p.accountId, description: p.description, category: 'income/refund', force: true });
+      if (r.status !== 201) throw new Error('money-payback: could not log the transaction');   // retried by the automation worker; never quotes data
+      const store = read();
+      const row = store.expectedPaybacks.find(x => x.id === p.id);
+      row.receivedAt = clock().toISOString(); row.txId = r.body.transaction.id;
+      write(store);
+      received++;
+    }
+    return { received };
+  }
+
   const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   /** setCategory(id, category, always): manual edit; `always` adds a top-priority rule for the merchant and re-applies it. */
   function setCategory(id, category, always) {
@@ -1305,9 +1362,9 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
     app.use('/api/money', r);
   }
 
-  return { mount, read, readSeeded, write, withLock, setSubscriptionAutopay, bak, lockFile, prunePreviews, file, dir, previews, addBill, updateBill, setVariable, plan, subscriptionAutopay, ensureSubscriptionCard, validateAccount, startImport, mapImport, commitImport, addManual, setCategory, listTransactions, exportCsv };
+  return { mount, read, readSeeded, write, withLock, setSubscriptionAutopay, bak, lockFile, prunePreviews, file, dir, previews, addBill, updateBill, setVariable, plan, subscriptionAutopay, ensureSubscriptionCard, validateAccount, startImport, mapImport, commitImport, addManual, addExpectedPayback, receivePayback, setCategory, listTransactions, exportCsv };
 }
 
-module.exports = { create, gate, isAlexSession, moneyToolGuard, guardToolExecutor, STORE_MARKER, SUBSCRIPTION_CARD_SEED_CENTS, CLAUDE_DENY_SETTINGS, autopayRule, autopayFromTaskName, maskDigits, parseCsv, parseAmount, parseDate, cleanDescription, merchantOf, fingerprint, compileRules,
+module.exports = { create, gate, isAlexSession, moneyToolGuard, guardToolExecutor, STORE_MARKER, SUBSCRIPTION_CARD_SEED_CENTS, CLAUDE_DENY_SETTINGS, autopayRule, paybackRule, autopayFromTaskName, maskDigits, parseCsv, parseAmount, parseDate, cleanDescription, merchantOf, fingerprint, compileRules,
   categorize, escapeCsvCell, detectProfile, resolveProfile, splitHeader, monthlyEquivalent, variableBudget, monthPlan, payoffEstimate, monthsSince, toCents, nyDate, localMonth, MAX_CENTS, KINDS, CYCLES, validateMapping, normalizeRows, summarize, monthTotals, addMonths,
   TAXONOMY, CATEGORIES, STARTER_RULES, BUILTIN_PROFILES };

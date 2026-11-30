@@ -33,5 +33,8 @@ automation.register('page-cleanup', { onComplete: require('./page-cleanup').rule
 // Money (VPS PM, 2026-11-26): checking off "Set the subscription card's autopay to $T" records T as the subscription
 // card's actual autopay on the Money page (src/money.js autopayRule). Safe to run twice (same amount = no change).
 automation.register('money-autopay', { onComplete: require('./money').autopayRule(require('./todo-store').DATA_DIR) });
+// Money paybacks (VPS PM, 2026-11-30): checking off a task with an expected payback ("TV split: X pays back their third")
+// logs the money as income/refund on the Money page (src/money.js paybackRule). Safe to run twice (received = skipped).
+automation.register('money-payback', { onComplete: require('./money').paybackRule(require('./todo-store').DATA_DIR) });
 
 module.exports = automation;
