@@ -1140,7 +1140,7 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
     if (same && b.force !== true) return { status: 409, body: { error: 'An identical transaction already exists on that day. Add it anyway?', needsConfirm: true } };
     const cat = b.category ? { category: b.category, source: 'manual', ruleId: null } : categorize(description, merchant, cents, compileRules(store.rules));
     const tx = { id: newId('tx'), accountId: b.accountId, date, description, merchant, cents, category: cat.category, categorySource: cat.source, ruleId: cat.ruleId,
-      fingerprint: fingerprint(b.accountId, date, cents, cleaned, same + 1), source: 'manual', importedAt: clock().toISOString() };
+      fingerprint: fingerprint(b.accountId, date, cents, cleaned, same + 1), source: 'manual', importedAt: clock().toISOString(), ...(typeof b.paybackId === 'string' ? { paybackId: b.paybackId } : {}) };
     store.transactions.push(tx);
     write(store);
     return { status: 201, body: { transaction: tx } };
@@ -1176,11 +1176,17 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
   function receivePayback(taskId) {
     let received = 0;
     for (const p of read().expectedPaybacks.filter(x => x.taskId === taskId && !x.receivedAt)) {
-      const r = addManual({ date: nyDate(clock()), amount: p.cents / 100, accountId: p.accountId, description: p.description, category: 'income/refund', force: true });
-      if (r.status !== 201) throw new Error('money-payback: could not log the transaction');   // retried by the automation worker; never quotes data
+      // A retry after a crash between the two writes finds the transaction it already added and only links it.
+      const already = read().transactions.find(t => t.paybackId === p.id);
+      let txId = already && already.id;
+      if (!txId) {
+        const r = addManual({ date: nyDate(clock()), amount: p.cents / 100, accountId: p.accountId, description: p.description, category: 'income/refund', force: true, paybackId: p.id });
+        if (r.status !== 201) throw new Error('money-payback: could not log the transaction');   // retried by the automation worker; never quotes data
+        txId = r.body.transaction.id;
+      }
       const store = read();
       const row = store.expectedPaybacks.find(x => x.id === p.id);
-      row.receivedAt = clock().toISOString(); row.txId = r.body.transaction.id;
+      row.receivedAt = clock().toISOString(); row.txId = txId;
       write(store);
       received++;
     }
