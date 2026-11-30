@@ -137,6 +137,8 @@
       -webkit-tap-highlight-color: transparent;
       transition: background-color .2s ease, color .2s ease;
     }
+    /* Task editor (opened from Home's Defer): in light mode its 60% white panel over the dark overlay read as grayed out. Solid panel instead. */
+    [data-theme="light"] #add-todo-modal > div { background-color: #ffffff; }
     .custom-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
     .custom-scrollbar::-webkit-scrollbar-track { background: var(--scroll-track); }
     .custom-scrollbar::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 4px; }
