@@ -19,7 +19,7 @@
     if (!r.ok) { const e = new Error(b.error || `HTTP ${r.status}`); e.status = r.status; throw e; }
     return b;
   };
-  const S = { tab: 'plan', v: null, chat: [], busy: false, err: '', msg: '', sheet: null, cook: null, eat: null, addOpen: false, recipeOpen: false, planOpen: null, editId: null };
+  const S = { tab: 'plan', v: null, chat: [], busy: false, err: '', msg: '', sheet: null, cook: null, eat: null, addOpen: false, recipeOpen: false, planOpen: null, editId: null, weekOff: 0 };
   const PER = [['calories', 'Calories', 'kcal'], ['protein', 'Protein', 'g'], ['carbs', 'Carbs', 'g'], ['fat', 'Fat', 'g']];
   const PLACES = [['fridge', 'Fridge', 'fa-temperature-low'], ['freezer', 'Freezer', 'fa-snowflake'], ['pantry', 'Pantry', 'fa-box-archive']];
   const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snack']];
@@ -48,10 +48,11 @@
   // ---------- Plan
   function renderPlan() {
     const v = S.v, out = [];
-    const start = v.weekStart;
+    const off = Math.max(-1, Math.min(2, S.weekOff | 0));
+    const start = addDays(v.weekStart, 7 * off);
     const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
     const byDay = (d) => v.plan.filter((p) => p.date === d);
-    out.push(`<div class="${card}"><div class="flex items-center justify-between mb-2"><h3 class="font-semibold">This week</h3><span class="text-xs text-gray-500">${dayName(days[0])} – ${dayName(days[6])}</span></div>
+    out.push(`<div class="${card}"><div class="flex items-center justify-between mb-2"><h3 class="font-semibold">${off === 0 ? 'This week' : off === 1 ? 'Next week' : off === -1 ? 'Last week' : 'Week of ' + dayName(days[0])}</h3><span class="flex items-center gap-1"><button class="min-h-[36px] px-2 text-gray-500" aria-label="Previous week" data-act="week" data-off="${off - 1}" ${off <= -1 ? 'disabled style="opacity:.4"' : ''}><i class="fa-solid fa-chevron-left"></i></button><button class="text-xs text-indigo-500 font-semibold min-h-[36px] px-2" data-act="week" data-off="0" ${off === 0 ? 'disabled style="opacity:.4"' : ''}>Today</button><button class="min-h-[36px] px-2 text-gray-500" aria-label="Next week" data-act="week" data-off="${off + 1}" ${off >= 2 ? 'disabled style="opacity:.4"' : ''}><i class="fa-solid fa-chevron-right"></i></button></span></div><div class="text-xs text-gray-500 mb-2">${dayName(days[0])} – ${dayName(days[6])}</div>
       <ul class="divide-y divide-black/5 dark:divide-white/10">${days.map((d) => `<li class="py-2 ${d === v.today ? 'bg-indigo-500/5 -mx-2 px-2 rounded-lg' : ''}">
         <div class="flex items-center justify-between gap-2"><span class="text-sm font-semibold ${d === v.today ? 'text-indigo-500' : ''}">${d === v.today ? 'Today' : dayName(d)}</span>
         <button class="text-xs text-indigo-500 font-semibold min-h-[36px] px-2" data-act="plan-open" data-date="${d}"><i class="fa-solid fa-plus"></i> Add</button></div>
@@ -273,7 +274,8 @@
     const a = t.dataset.act, id = t.dataset.id;
     if ((a === 'cook-close-bg' || a === 'eat-close-bg') && ev.target.closest('[data-stop]')) return;
     if (t.tagName === 'BUTTON' && t.closest('summary')) ev.preventDefault();
-    if (a === 'tab') { S.tab = t.dataset.tab; S.err = ''; render(); if (S.tab === 'assistant') loadChat(); }
+    if (a === 'week') { S.weekOff = Math.max(-1, Math.min(2, parseInt(t.dataset.off, 10) || 0)); S.planOpen = null; render(); }
+    else if (a === 'tab') { S.tab = t.dataset.tab; S.weekOff = 0; S.err = ''; render(); if (S.tab === 'assistant') loadChat(); }
     else if (a === 'add-open') { S.addOpen = !S.addOpen; render(); }
     else if (a === 'recipe-open') { S.recipeOpen = !S.recipeOpen; render(); }
     else if (a === 'plan-open') { S.planOpen = S.planOpen === t.dataset.date ? null : t.dataset.date; render(); }
