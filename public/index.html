@@ -4301,12 +4301,34 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         feedbackItems = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
+        setFeedbackLoadError(false);
       } catch (err) {
         console.error('Failed to load feedback', err);
-        feedbackItems = [];
+        // Keep the last good list; just tell Alex the load failed.
+        setFeedbackLoadError(true);
+        return;
       }
       renderFeedbackList();
       updateFeedbackBadges();
+    }
+
+    function setFeedbackLoadError(show) {
+      const container = document.getElementById('feedback-list');
+      if (!container || !container.parentNode) return;
+      let banner = document.getElementById('feedback-load-error');
+      if (!show) { if (banner) banner.remove(); return; }
+      if (banner) return;
+      banner = document.createElement('div');
+      banner.id = 'feedback-load-error';
+      banner.className = 'mb-3 px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2';
+      const msg = document.createElement('span');
+      msg.textContent="Couldn't load tickets.";
+      const btn = document.createElement('button');
+      btn.className = 'underline font-semibold hover:text-rose-200';
+      btn.textContent = 'Retry';
+      btn.onclick = () => loadFeedback();
+      banner.append(msg, btn);
+      container.parentNode.insertBefore(banner, container);
     }
 
     function updateFeedbackBadges() {
@@ -4538,11 +4560,12 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
 
     async function updateFeedbackStatus(id, status) {
       try {
-        await fetch(`/api/feedback/${id}`, {
+        const res = await fetch(`/api/feedback/${id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status })
         });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
         await loadFeedback();
       } catch (err) {
         alert('Failed to update status: ' + err.message);
@@ -4551,7 +4574,10 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
 
     async function deleteFeedback(id) {
       if (!await adaConfirm({ title: 'Delete feedback', message: 'Delete this feedback item? This is for mistakes only — processing normally uses status, not delete.', confirmLabel: 'Delete', danger: true })) return;
-      await fetch(`/api/feedback/${id}`, { method: 'DELETE' });
+      try {
+        const res = await fetch(`/api/feedback/${id}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+      } catch (err) { alert('Failed to delete: ' + err.message); }
       await loadFeedback();
     }
 
