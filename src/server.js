@@ -153,13 +153,13 @@ function readSessions() {
   return readJsonStoreOrThrow(SESSIONS_FILE);
 }
 function writeSessions(sessions) {
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(sessions, null, 2));
+  writeFileAtomic(SESSIONS_FILE, JSON.stringify(sessions, null, 2));
 }
 function readScheduled() {
   return readJsonStoreOrThrow(SCHEDULED_FILE);
 }
 function writeScheduled(items) {
-  fs.writeFileSync(SCHEDULED_FILE, JSON.stringify(items, null, 2));
+  writeFileAtomic(SCHEDULED_FILE, JSON.stringify(items, null, 2));
 }
 
 // Atomic JSON writes: write a temp file, then rename over the target, so a
