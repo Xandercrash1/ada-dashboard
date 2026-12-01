@@ -937,6 +937,8 @@
         <select id="feedback-type-filter" onchange="filterFeedbackType(this.value)" class="bg-dark-bg border border-dark-border rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
           <option value="all">All types</option>
         </select>
+
+        <input type="search" id="feedback-search" oninput="searchFeedback(this.value)" placeholder="Search tickets..." aria-label="Search tickets" autocomplete="off" class="bg-dark-bg border border-dark-border rounded-xl px-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500">
       </div>
 
       <!-- Feedback List -->
@@ -4087,6 +4089,8 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
     let feedbackStatusFilter = 'all';
     let feedbackTypeFilter = 'all';
     let feedbackSortOrder = 'newest';
+    let feedbackSearchQuery = '';
+    let feedbackSearchTimer = null;
 
     // --- PM Chat Logic ---
     let pmSessionId = null;
@@ -4369,6 +4373,23 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       loadFeedback();
     }
 
+    function searchFeedback(val) {
+      clearTimeout(feedbackSearchTimer);
+      feedbackSearchTimer = setTimeout(() => {
+        feedbackSearchQuery = val;
+        renderFeedbackList();
+      }, 200);
+    }
+
+    // Case-insensitive match on title, body or notes. Inline base64 images are
+    // dropped first, so a screenshot's data never matches.
+    function feedbackMatchesSearch(item, query) {
+      const q = (query || '').trim().toLowerCase();
+      if (!q) return true;
+      return [item.title, item.body, item.notes].some(text =>
+        String(text || '').replace(/data:[\w.+\/-]+;base64,[A-Za-z0-9+\/=]+/g, '').toLowerCase().includes(q));
+    }
+
     function renderFeedbackList() {
       const homeBugs = document.getElementById('home-stat-bugs');
       if (homeBugs) homeBugs.innerText = feedbackItems.filter(i => i.type === 'bug' && i.status !== 'done' && i.status !== 'wont-do').length.toString();
@@ -4385,8 +4406,15 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         return;
       }
 
-      
-      let sortedItems = [...feedbackItems];
+      let sortedItems = feedbackItems.filter(f => feedbackMatchesSearch(f, feedbackSearchQuery));
+      if (sortedItems.length === 0) {
+        container.innerHTML = `
+          <div class="bg-dark-card border border-dark-border rounded-2xl p-10 text-center text-gray-500 text-xs">
+            No matches for "${escapeHtml(feedbackSearchQuery.trim())}".
+          </div>
+        `;
+        return;
+      }
       const newestFirst = (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
       if (feedbackSortOrder === 'oldest') {
         sortedItems.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
