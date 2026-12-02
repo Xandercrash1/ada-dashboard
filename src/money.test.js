@@ -856,7 +856,10 @@ test('CLI: add-expense, add-bill (paid-with), list; one JSON line; errors exit 1
   const { dir } = budgetSetup();
   const env = { ...process.env, DATA_DIR: dir };
   const cli = (...a) => spawnSync(process.execPath, [path.join(__dirname, 'money-cli.js'), ...a, '--json'], { env, encoding: 'utf8' });
-  const e = cli('add-expense', '--amount', '54.20', '--description', 'Groceries 4111 1111 1111 1111', '--category', 'food/groceries', '--date', '2026-11-20', '--paid-with', 'the subscription card');
+  // The month the CLI is run in (Eastern, like money.js): a bill counts from the month it's created, so a fixed
+  // month here broke when the clock moved past it (2026-12-01).
+  const thisMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+  const e = cli('add-expense', '--amount', '54.20', '--description', 'Groceries 4111 1111 1111 1111', '--category', 'food/groceries', '--date', thisMonth + '-01', '--paid-with', 'the subscription card');
   assert.equal(e.status, 0, e.stdout + e.stderr);
   assert.equal(e.stderr, '');
   assert.equal(e.stdout.trim().split('\n').length, 1);
@@ -866,7 +869,7 @@ test('CLI: add-expense, add-bill (paid-with), list; one JSON line; errors exit 1
   const b = cli('add-bill', '--name', 'Electric', '--amount', '90', '--due-day', '15');
   assert.equal(b.status, 0, b.stdout);
   assert.equal(JSON.parse(b.stdout).bill.monthlyCents, 9000);
-  const l = cli('list', '--month', '2026-11');
+  const l = cli('list', '--month', thisMonth);
   assert.equal(l.status, 0);
   const plan = JSON.parse(l.stdout);
   assert.equal(plan.spending.loggedCents, 5420);
