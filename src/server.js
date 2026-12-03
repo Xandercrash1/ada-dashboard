@@ -4891,23 +4891,11 @@ app.get('/api/system/logs', (req, res) => {
 
 
 // --- 12. WEATHER & LOCATION API ---
+const currentWeather = require('./weather').create();   // serves the last good answer when wttr.in fails
 app.get('/api/weather', async (req, res) => {
   try {
-    
     // Default location is Windham, ME, or query if passed.
-    const q = req.query.q || 'Windham,ME';
-    const url = `https://wttr.in/${encodeURIComponent(q)}?format=j1`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Weather API failed: ${response.statusText}`);
-    const data = await response.json();
-    
-    const current = data.current_condition[0];
-    res.json({
-      temp_c: current.temp_C,
-      temp_f: current.temp_F,
-      condition: current.weatherDesc[0].value.trim(),
-      icon: current.weatherIconUrl ? current.weatherIconUrl[0].value : ''
-    });
+    res.json(await currentWeather(req.query.q || 'Windham,ME'));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
