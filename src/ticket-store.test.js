@@ -47,6 +47,18 @@ test('validation, update, remove, and a broken file is never overwritten', () =>
   assert.ok(!fs.existsSync(path.join(dir, '.feedback.lock')), 'lock released after a throw');
 });
 
+test('urgency: the Feedback form values are kept, anything else is dropped', () => {
+  const s = T.open(tmp());
+  for (const urgency of ['low', 'normal', 'high', 'critical']) {
+    assert.strictEqual(s.create({ type: 'bug', title: urgency, urgency }).item.urgency, urgency);
+  }
+  for (const urgency of ['urgent', 'HIGH', '<b>x</b>', 5, ['high'], { level: 'high' }]) {
+    const r = s.create({ type: 'bug', title: 'odd', urgency });
+    assert.strictEqual(r.outcome, 'created', 'the ticket is still filed');
+    assert.ok(!('urgency' in r.item));
+  }
+});
+
 test('two processes writing at once lose nothing (the lock)', () => {
   const dir = tmp();
   const script = `const s=require(${JSON.stringify(path.join(__dirname, 'ticket-store'))}).open(${JSON.stringify(dir)});for(let i=0;i<40;i++)s.create({type:'bug',title:process.argv[1]+i});`;

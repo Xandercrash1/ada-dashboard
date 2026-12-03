@@ -27,6 +27,7 @@ const STATUSES = ['new', 'in-progress', 'done', 'wont-do'];
 //   failed (build failed; twice -> flagged to Alex)   pm (too big for the nightly builder: the VPS PM does it with Alex)
 const STAGES = ['proposed', 'approved', 'declined', 'building', 'ready', 'deploying', 'deployed', 'failed', 'pm'];
 const KINDS = ['approval', 'decision', 'hands'];
+const URGENCIES = ['low', 'normal', 'high', 'critical'];   // the Feedback form values; anything else is not stored
 const isClosed = (t) => t.status === 'done' || t.status === 'wont-do';
 
 const instances = new Map();   // one store (and one re-entrancy count) per data dir per process
@@ -142,7 +143,7 @@ function build(dataDir) {
       const item = { id: newId(items), type: f.type, title, body: typeof f.body === 'string' ? f.body : '', status: 'new',
         createdAt: now, updatedAt: now, processedAt: null, processedBy: f.processedBy || null, notes: f.notes || null,
         ...(STAGES.includes(f.stage) ? { stage: f.stage } : {}), ...(KINDS.includes(f.kind) ? { kind: f.kind } : {}), ...(f.source ? { source: String(f.source).slice(0, 40) } : {}),
-        ...(f.urgency ? { urgency: f.urgency } : {}), ...(key ? { dedupeKey: key } : {}), ...(f.needsAlex ? { needsAlex: true } : {}),
+        ...(URGENCIES.includes(f.urgency) ? { urgency: f.urgency } : {}),...(key ? { dedupeKey: key } : {}), ...(f.needsAlex ? { needsAlex: true } : {}),
         ...(DEVICES.includes(f.device) ? { device: f.device } : {}) };
       items.unshift(item);
       return { item, outcome: 'created' };
