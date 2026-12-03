@@ -13,6 +13,7 @@ const todoStore = require('./todo-store');
 const subscriptions = require('./subscriptions');
 require('./automation-rules');   // registers every task-automation rule (docs/TASK-AUTOMATION.md)
 const todoValidate = require('./todo-validate');
+const { cancelJob, cancelSessionJob } = require('./job-cancel');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -2685,9 +2686,11 @@ app.get('/api/agent/sessions/:id', (req, res) => {
 
 // Delete session
 app.delete('/api/agent/sessions/:id', (req, res) => {
-  let sessions = readSessions();
-  sessions = sessions.filter(s => s.id !== req.params.id);
-  writeSessions(sessions);
+  const sessions = readSessions();
+  const remaining = sessions.filter(s => s.id !== req.params.id);
+  if (remaining.length === sessions.length) return res.status(404).json({ error: 'Session not found' });
+  cancelSessionJob(req.params.id, jobs, sessionActiveJob);   // nobody is left to read its reply
+  writeSessions(remaining);
   res.json({ success: true });
 });
 
@@ -2696,6 +2699,7 @@ app.post('/api/agent/sessions/:id/clear', (req, res) => {
   const sessions = readSessions();
   const session = sessions.find(s => s.id === req.params.id);
   if (!session) return res.status(404).json({ error: 'Session not found' });
+  cancelSessionJob(session.id, jobs, sessionActiveJob);
 
   session.messages = [
     {
@@ -4086,19 +4090,7 @@ app.delete('/api/agent/jobs/:jobId', (req, res) => {
   const job = jobs.get(req.params.jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
-  if (job.status !== 'running') return res.json(serializeJob(job));
-
-  job.status = 'cancelled';
-  job.finishedAt = new Date().toISOString();
-  const ctrl = job._ctrl;
-  if (ctrl) {
-    ctrl.cancelled = true;
-    if (typeof ctrl.kill === 'function') {
-      try { ctrl.kill(); } catch (e) { /* best-effort — the process/fetch may already be gone */ }
-    }
-  }
-  if (sessionActiveJob.get(job.sessionId) === job.id) sessionActiveJob.delete(job.sessionId);
-  res.json(serializeJob(job));
+  res.json(serializeJob(cancelJob(job, sessionActiveJob)));
 });
 
 // --- 6. SCHEDULED PROMPT QUEUE ---
