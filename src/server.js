@@ -44,6 +44,7 @@ app.use(cors({ origin: (origin, cb) => cb(null, !!origin && CORS_ALLOWED_ORIGINS
 app.use(express.json({ limit: '50mb' }));              // must precede mountAuth: /api/login reads req.body
 const errorReport = require('./error-report').create({ dataDir: path.join(__dirname, '../data') });
 app.use(errorReport.capture);   // every 5xx answer goes to data/error-reports.jsonl for the nightly loop (Alex, 2026-11-25)
+const agentInput = require('./agent-input');   // checks for session rename and chat prompt
 const { requireAuth, users: userStore } = mountAuth(app, {
   usersFile: path.join(__dirname, '../data/users.json'),   // per instance: live and staging have separate accounts
   loginHtmlFile: path.join(__dirname, '../public/login.html'),
@@ -2644,19 +2645,24 @@ app.post('/api/agent/sessions', (req, res) => {
 // registered after a session was started from a ticket.
 app.patch('/api/agent/sessions/:id', (req, res) => {
   const { id } = req.params;
-  const updates = req.body;
+  const updates = req.body || {};
   const sessions = readSessions();
   const session = sessions.find(s => s.id === id);
   if (!session) return res.status(404).json({ error: 'Session not found' });
-  
+  if (updates.model === undefined && updates.name === undefined) return res.status(400).json({ error: 'Nothing to change: send a name or a model.' });
+
   if (updates.model !== undefined) {
     if (!getModelById(updates.model)) {
       return res.status(400).json({ error: 'Unknown model' });
     }
     session.model = updates.model;
   }
-  if (updates.name !== undefined) session.name = updates.name;
-  
+  if (updates.name !== undefined) {
+    const name = agentInput.sessionName(updates.name);
+    if (name.error) return res.status(400).json({ error: name.error });
+    session.name = name.value;
+  }
+
   writeSessions(sessions);
   res.json(session);
 });
@@ -3948,8 +3954,10 @@ function finishJob(job, session, agentMsg, errorInfo, ctrl) {
 app.post('/api/agent/sessions/:id/chat', (req, res) => {
   try {
     const { id } = req.params;
-    let { prompt, model, persistModel } = req.body;
-    if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'Prompt is required' });
+    let { prompt, model, persistModel } = req.body || {};
+    const checked = agentInput.chatPrompt(prompt);
+    if (checked.error) return res.status(400).json({ error: checked.error });
+    prompt = checked.value;
     if (!isAdminReq(req)) { model = PAGES_USER_DESIGNER_MODEL; persistModel = false; }
 
     const sessions = readSessions();
@@ -3988,9 +3996,9 @@ app.post('/api/agent/sessions/:id/chat', (req, res) => {
 
     // The user message is appended and persisted BEFORE responding (contract
     // §3), so it renders instantly regardless of how long the turn takes.
-    session.messages.push({ role: 'user', text: prompt.trim(), timestamp: new Date().toISOString() });
+    session.messages.push({ role: 'user', text: prompt, timestamp: new Date().toISOString() });
     writeSessions(sessions);
-    
+
     // [BRIDGE INTERCEPT]
     // If this session is the Remote Bridge, we DO NOT invoke the local Gemini/Claude
     // agent logic. We just stop here and let the external python daemon poll it.
@@ -4007,7 +4015,7 @@ app.post('/api/agent/sessions/:id/chat', (req, res) => {
       id: jobId,
       sessionId: id,
       status: 'running',
-      prompt: prompt.trim(),
+      prompt,
       model: modelInfo.id,
       engine: modelInfo.engine,
       startedAt: new Date().toISOString(),
@@ -4025,7 +4033,7 @@ app.post('/api/agent/sessions/:id/chat', (req, res) => {
 
     // Fire-and-forget — runJobInBackground never throws and always resolves
     // the job to a terminal state, so nothing here needs to await it.
-    runJobInBackground(job, session, prompt.trim(), modelOverride, ctrl);
+    runJobInBackground(job, session, prompt, modelOverride, ctrl);
 
     res.status(202).json({ jobId, status: 'running' });
   } catch (err) {
