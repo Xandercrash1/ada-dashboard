@@ -59,7 +59,9 @@ function parseManifest(dir) {
 function sizeOf(p) {
   const st = fs.lstatSync(p);
   if (!st.isDirectory()) return st.size;
-  return fs.readdirSync(p).reduce((sum, n) => sum + sizeOf(path.join(p, n)), 0);
+  return fs.readdirSync(p).reduce((sum, n) => {
+    try { return sum + sizeOf(path.join(p, n)); } catch { return sum; }
+  }, 0);
 }
 
 function listItems(dir) {
@@ -69,7 +71,15 @@ function listItems(dir) {
   return names.filter((n) => n !== MANIFEST).sort((a, b) => a.localeCompare(b)).map((name) => {
     const p = path.join(dir, name);
     const entry = manifest.get(name);
-    return { name, isDir: fs.lstatSync(p).isDirectory(), size: sizeOf(p), reason: entry ? entry.reason : NO_REASON };
+    const item = { name, isDir: false, size: null, reason: entry ? entry.reason : NO_REASON };
+    // One item that vanished or can't be read must not take the whole list down.
+    try {
+      item.isDir = fs.lstatSync(p).isDirectory();
+      item.size = sizeOf(p);
+    } catch {
+      item.unreadable = 'This item couldn’t be read.';
+    }
+    return item;
   });
 }
 
