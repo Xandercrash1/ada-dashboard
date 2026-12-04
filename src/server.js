@@ -4606,7 +4606,7 @@ const automation = require('./task-automation').create({
   store: todoStore, engine: todoEngine, sharing,
   onDeadLetter: (job, why) => {
     const r = tickets.create({ type: 'bug', title: `Task automation stuck: ${job.rule} (${(job.task && job.task.id) || job.key})`, dedupeKey: `automation-dead:${job.key}`,
-      body: `The automation job ${job.key} gave up after ${job.attempts} tries: ${why}\nIt is in data/automation-dead.json; nothing was undone.` });
+      body: `The automation job ${job.key} gave up after ${job.attempts} tries: ${why}\nIt is in data/automation-dead.json; nothing was undone.${job.rule === 'loop-deploy' ? '' : `\nOnce the cause is fixed, run it again: node src/todo-cli.js automation retry ${job.id}`}` });
     if (r.error) throw new Error(r.error);
   },
 });

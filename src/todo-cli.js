@@ -17,6 +17,7 @@
  *   node todo-cli.js complete <id> [--json]
  *   node todo-cli.js today [--device adaone|none] [--json]   (list takes --device too)
  *   node todo-cli.js claim <id> --device X [--json]          (a task listing several computers: the first to claim it keeps it)
+ *   node todo-cli.js automation [retry <jobId>] [--json]     (queued and dead automation jobs; retry a dead one)
  *
  * `--json` on every command for machine-readable output (contract §5 —
  * "the caller is usually an AI agent").
@@ -219,6 +220,28 @@ function cmdToday(args) {
   });
 }
 
+// automation: list queued and dead automation jobs. automation retry <jobId>: run a dead one again, once its cause is fixed.
+function cmdAutomation(args) {
+  const [sub, id] = args._;
+  if (!sub) {
+    const { queue, dead } = automation.status();
+    return output(args.json, { queue, dead }, () => {
+      const line = (j, why) => console.log(`${j.id}  ${j.key}  attempts ${j.attempts}${why ? '  ' + why : ''}`);
+      console.log(`Queued: ${queue.length}`);
+      queue.forEach(j => line(j, j.lastError));
+      console.log(`Dead: ${dead.length}`);
+      dead.forEach(j => line(j, j.why));
+    });
+  }
+  if (sub !== 'retry' || !id) return fail(args.json, 'Usage: todo-cli.js automation [retry <jobId>]');
+  const r = store.withLock(() => automation.retryDead(id));
+  if (r.error) return fail(args.json, r.error);
+  if (r.result === 'dead') process.exitCode = 1;
+  output(args.json, r, () => console.log(r.result === 'done' ? `Retried ${r.job.key}: done.`
+    : r.result === 'queued' ? `Retried ${r.job.key}: it failed again (${r.why}). It is queued and the server will retry it.`
+      : `Retried ${r.job.key}: it is dead again (${r.why}).`));
+}
+
 function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
@@ -231,14 +254,16 @@ function main() {
       case 'complete': return cmdComplete(args);
       case 'claim': return cmdClaim(args);
       case 'today': return cmdToday(args);
+      case 'automation': return cmdAutomation(args);
       default:
         process.stderr.write(
-          'Usage: todo-cli.js <add|list|complete|claim|today> [...args] [--json]\n' +
+          'Usage: todo-cli.js <add|list|complete|claim|today|automation> [...args] [--json]\n' +
           '  add --project P --type recurring|scheduled|backlog --name N [--due YYYY-MM-DD] [--next-due YYYY-MM-DD] [--frequency "..."] [--time "8:00pm"] [--device mac|adaone|adatwo|mac,adaone|any] [--waits-for TASK_ID] [--release-business-days N] [--priority High|Medium|Low] [--notes "..."] [--skippable true|false] [--end-date YYYY-MM-DD] [--added YYYY-MM-DD]\n' +
           '  list [--project P] [--type T]\n' +
           '  complete <id>\n' +
           '  claim <id> --device X   (a task listing several computers goes to the first that claims it)\n' +
-          '  today\n'
+          '  today\n' +
+          '  automation [retry <jobId>]   (list queued and dead automation jobs, or run a dead one again)\n'
         );
         process.exitCode = 1;
     }

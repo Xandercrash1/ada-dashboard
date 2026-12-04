@@ -67,6 +67,53 @@ test('a failing rule never undoes the completion; it retries with backoff and de
   assert.ok(rd('automation-log.json').some((l) => l.key === 'flaky:b' && l.result === 'done'));
 });
 
+test('a dead job can be retried once fixed: runs once, leaves the dead list; a still-failing one is queued again', () => {
+  reset(); const { store, auto, rd, advance } = setup();
+  let fail = true, runs = 0;
+  A.register('flaky', { onComplete: () => { if (fail) throw new Error('boom'); runs++; } });
+  const kill = () => { for (let i = 0; i < 4; i++) { advance(3 * 3600e3); auto.drain(); } };
+  store.writeTasks([sched('a')]);
+  auto.completeLocked(store.readTasks(), store.readTasks()[0]);
+  kill();
+  const id = rd('automation-dead.json')[0].id;
+  assert.ok(auto.retryDead('job-nope').error);
+  const again = auto.retryDead(id);   // still broken
+  assert.strictEqual(again.result, 'queued'); assert.strictEqual(rd('automation-queue.json')[0].attempts, 1);
+  assert.deepStrictEqual(rd('automation-dead.json'), []);
+  kill();
+  fail = false;
+  assert.strictEqual(auto.retryDead(id).result, 'done'); assert.strictEqual(runs, 1);
+  assert.deepStrictEqual(rd('automation-dead.json'), []); assert.deepStrictEqual(rd('automation-queue.json'), []);
+  assert.ok(rd('automation-log.json').some((l) => l.key === 'flaky:a' && l.result === 'done'));
+  assert.ok(auto.retryDead(id).error); assert.strictEqual(runs, 1);
+});
+
+test('retrying a repeating task\'s dead job still runs it after the task was completed again', () => {
+  reset(); const { store, auto, rd, advance } = setup();
+  let fail = true; const ran = [];
+  A.register('flaky', { onComplete: (task) => { if (fail) throw new Error('boom'); ran.push(task.id); } });
+  store.writeTasks([{ id: 'r', type: 'recurring', name: 'Feed cats', frequency: 'Daily', nextDue: '2026-11-24' }]);
+  auto.completeLocked(store.readTasks(), store.readTasks()[0]);
+  for (let i = 0; i < 4; i++) { advance(3 * 3600e3); auto.drain(); }
+  const id = rd('automation-dead.json')[0].id;
+  store.writeTasks(store.readTasks().map((t) => ({ ...t, lastCompleted: '2026-11-25' })));
+  advance(120e3); fail = false;
+  assert.strictEqual(auto.retryDead(id).result, 'done'); assert.deepStrictEqual(ran, ['r']);
+  assert.ok(!rd('automation-log.json').some((l) => l.result === 'dropped'));
+});
+
+test('a dead loop-deploy job is never retried', () => {
+  reset(); const { store, auto, rd, advance } = setup();
+  let calls = 0;
+  A.register('loop-deploy', { onComplete: () => { calls++; throw new Error('boom'); } });
+  store.writeTasks([sched('d')]);
+  auto.completeLocked(store.readTasks(), store.readTasks()[0]);
+  for (let i = 0; i < 4; i++) { advance(3 * 3600e3); auto.drain(); }
+  assert.match(auto.retryDead(rd('automation-dead.json')[0].id).error, /loop-deploy/);
+  assert.strictEqual(calls, A.MAX_ATTEMPTS); assert.strictEqual(rd('automation-dead.json').length, 1);
+  assert.deepStrictEqual(rd('automation-queue.json'), []);
+});
+
 test('then-chains create the next task; a hand-ticked chain never hits the cap, an automated one stops at depth 3', () => {
   reset(); const { store, auto, rd } = setup();
   store.writeTasks([sched('a', { then: { name: 'Write the thank-you note', dueInDays: 2 } })]);

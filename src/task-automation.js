@@ -75,9 +75,10 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
     const rule = job.rule === 'then' ? { onComplete: thenRule } : rules.get(job.rule);
     if (!rule) return dead(job, `no rule called "${job.rule}" is registered`);
     // Only act on completions that really happened (the queue is written before the completion is saved).
-    const saved = job.task.type === 'recurring'
+    // A job retried from the dead list is already confirmed: a repeating task may have been completed again since.
+    const saved = job.confirmed || (job.task.type === 'recurring'
       ? store.readTasks().some((t) => t.id === job.task.id && t.lastCompleted === job.key.split(':').pop())
-      : !store.readTasks().some((t) => t.id === job.task.id);
+      : !store.readTasks().some((t) => t.id === job.task.id));
     if (!saved) {
       if (Date.parse(job.createdAt) < Date.parse(now()) - 60e3) { drop(); log({ key: job.key, rule: job.rule, taskId: job.task.id, result: 'dropped', why: 'the completion was never saved' }); return true; }
       return false;
@@ -171,7 +172,27 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
   }
   const status = () => ({ queue: read('automation-queue.json', []), dead: read('automation-dead.json', []), log: read('automation-log.json', []).slice(-50).reverse(), rules: [...rules.keys()] });
 
-  return { completeLocked, resolveAuto, drain, status, enqueue };
+  // Put a dead job back on the queue with fresh attempts and run it, once its cause is fixed. Call inside store.withLock().
+  // -> { error } when refused, else { job, result: 'done' | 'queued' | 'dead', why }
+  function retryDead(jobId) {
+    const job = read('automation-dead.json', []).find((d) => d.id === jobId);
+    if (!job) return { error: `No dead job with id ${jobId}` };
+    if (job.rule === 'loop-deploy') return { error: `${jobId} is a loop-deploy job: it is never retried, so a retry can't start a deploy.` };
+    const q = read('automation-queue.json', []);
+    if (q.some((j) => j.key === job.key) || read('automation-log.json', []).some((l) => l.key === job.key && l.result === 'done')) return { error: `${job.key} is already queued or done.` };
+    const { why, deadAt, ticketed, lastError, ...rest } = job;
+    const again = { ...rest, attempts: 0, nextAt: now(), confirmed: true };
+    write('automation-queue.json', q.concat(again));   // queued first: a crash between the two writes can't lose it
+    write('automation-dead.json', read('automation-dead.json', []).filter((d) => d.id !== jobId));
+    runJob(again);
+    const died = read('automation-dead.json', []).find((d) => d.id === jobId);
+    if (died) return { job: died, result: 'dead', why: died.why };
+    const waiting = read('automation-queue.json', []).find((j) => j.id === jobId);
+    if (waiting) return { job: waiting, result: 'queued', why: waiting.lastError };
+    return { job: again, result: 'done' };
+  }
+
+  return { completeLocked, resolveAuto, drain, status, enqueue, retryDead };
 }
 
 /*
