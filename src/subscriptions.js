@@ -7,6 +7,7 @@
  * (row.switchTaskId === task.id) is completed, the row is marked onCard and a
  * single open task "Set the subscription card's autopay to $T" is created (or
  * updated in place) telling Alex what to set the card's autopay to.
+ * Completing a yearly row's renewal reminder (row.renewTaskId) moves renewsOn on a year and creates the next one.
  *
  * Shared by src/server.js and src/todo-cli.js so a completion from either
  * path fires the hook. processCompletion() is pure (tests use it directly);
@@ -54,6 +55,8 @@ function buildNotes(items, total, sourceLine) {
  * Mutates nothing it was given; returns fresh arrays.
  */
 function processCompletion(subs, tasks, completedTask, now, today, completed = []) {
+  const renewed = completedTask.type === 'recurring' ? null : processRenewal(subs, tasks, completedTask.id, now.toISOString(), today, completed);
+  if (renewed) return renewed;
   const idx = subs.findIndex(s => s.switchTaskId && s.switchTaskId === completedTask.id);
   if (idx === -1 || completedTask.type === 'recurring') return { subs, tasks, changed: false, autopayTask: null };
   // A cancelled row never goes on the card, even if a stray switch task of it gets ticked.
@@ -61,6 +64,30 @@ function processCompletion(subs, tasks, completedTask, now, today, completed = [
   // Already on the card (e.g. a task-automation retry after the autopay task was done): nothing to do. Mac PM OK, 2026-11-24.
   if (subs[idx].onCard) return { subs, tasks, changed: false, autopayTask: null };
   return applyOnCard(subs, tasks, idx, now, today, `Generated when '${completedTask.name}' was checked off.`, completed);
+}
+
+/** Same day next year; Feb 29 becomes Feb 28. */
+const nextYear = day => `${Number(day.slice(0, 4)) + 1}-${day.slice(5) === '02-29' ? '02-28' : day.slice(5)}`;
+
+/**
+ * A ticked-off renewal reminder: a live yearly row moves renewsOn on a year and gets next year's reminder.
+ * -> the processCompletion result, or null when this completion is no row's renewal. A retry no longer matches
+ * renewTaskId, so it never advances twice; if the first run saved the row but not the new task, it puts that task back.
+ */
+function processRenewal(subs, tasks, doneId, nowIso, today, completed) {
+  const live = s => s.status !== 'cancelled' && !s.toFind && s.cycle === 'yearly' && validDay(s.renewsOn);
+  const idx = subs.findIndex(s => live(s) && (s.renewTaskId === doneId || s.renewedFrom === doneId));
+  if (idx === -1) return null;
+  const old = subs[idx];
+  if (old.renewTaskId === doneId) {
+    const { renewTaskId: _done, ...rest } = old;
+    const r = syncRenew({ ...rest, renewsOn: nextYear(old.renewsOn), renewedFrom: doneId }, tasks, today, nowIso, true);
+    return { subs: subs.map((s, i) => (i === idx ? r.row : s)), tasks: r.tasks, changed: true, autopayTask: null };
+  }
+  const id = old.renewTaskId;
+  if (!id || tasks.some(t => t.id === id) || completed.some(c => c.taskId === id)) return null;
+  const lost = { ...newScheduledTask(renewTaskName(old.name), renewDue(old.renewsOn, today), nowIso), id };
+  return { subs, tasks: tasks.concat(lost), changed: true, autopayTask: null };
 }
 
 /**

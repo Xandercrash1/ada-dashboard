@@ -510,15 +510,38 @@ check('patch validate: price null ok, notes 500 ok', [subs.validatePatch({ price
     check('restore brings the renew task back', renewTasks().length, 1);
     res = subs.deleteSubscription('x');
     check('delete removes the renew task', renewTasks().length, 0);
-    // completing it does nothing else, and later edits don't resurrect it
-    seed([row('x', 50, 'yearly', false, 't1')], [sched('t1', 'Switch x to the subscription card')]);
-    res = subs.editSubscription('x', { renewsOn: '2027-03-15' }, complete);
-    complete(todoStore.readTasks(), renewTasks()[0]);
-    check('completing the renew task: row unchanged apart from the stale link', [subs.readSubscriptions()[0].renewsOn, subs.readSubscriptions()[0].onCard, todoStore.readTasks().map(t => t.id)], ['2027-03-15', false, ['t1']]);
+    // completing it (through the real completion path) rolls the row on a year with one new reminder
+    {
+      const taskAuto = require('./task-automation');
+      const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'subs-renew-'));
+      taskAuto.register('subcard-autopay', { onComplete: (task, tasks) => subs.onTaskCompleted(task, tasks) });
+      const auto = taskAuto.create({ store: todoStore, engine: todoEngine, dataDir: tmpDir });
+      try {
+        seed([row('x', 50, 'yearly', false, 't1')], [sched('t1', 'Switch x to the subscription card')]);
+        subs.editSubscription('x', { renewsOn: '2027-03-15' }, complete);
+        const first = renewTasks()[0];
+        todoStore.withLock(() => auto.completeLocked(todoStore.readTasks(), first));
+        const after = subs.readSubscriptions()[0], next = renewTasks();
+        check('completing the renew task: renewsOn moves one year, one new linked task due 7 days before', [after.renewsOn, after.onCard, next.length, next[0].id !== first.id, after.renewTaskId === next[0].id, next[0].dueDate, todoStore.readTasks().length],
+          ['2028-03-15', false, 1, true, true, '2028-03-08', 2]);
+        todoStore.withLock(() => todoStore.writeTasks(subs.onTaskCompleted(first, todoStore.readTasks())));
+        check('retry of the same completion does not advance twice', [subs.readSubscriptions()[0].renewsOn, renewTasks().map(t => t.id)], ['2028-03-15', [next[0].id]]);
+        // the row was saved but the new task was not: the retry puts it back under the linked id
+        todoStore.writeTasks(todoStore.readTasks().filter(t => t.id !== next[0].id));
+        todoStore.withLock(() => todoStore.writeTasks(subs.onTaskCompleted(first, todoStore.readTasks())));
+        check('retry after a lost task write restores the reminder', [subs.readSubscriptions()[0].renewsOn, renewTasks().map(t => t.id)], ['2028-03-15', [next[0].id]]);
+      } finally { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* none */ } }
+    }
+    const kept = renewTasks()[0].id;
     res = subs.editSubscription('x', { price: 61 }, complete);
-    check('after completing, an unrelated edit does not recreate it', renewTasks().length, 0);
-    res = subs.editSubscription('x', { renewsOn: '2028-03-15' }, complete);
-    check('after completing, a new date creates the next one', renewTasks().length, 1);
+    check('after completing, an unrelated edit adds no second reminder', renewTasks().map(t => t.id), [kept]);
+    {
+      const due = (extra) => subs.processCompletion([{ ...row('x', 50, 'yearly', false, null), renewsOn: '2028-02-29', renewTaskId: 'rn', ...extra }], [], sched('rn', RN('x')), NOW, TODAY);
+      const leap = due({});
+      check('renewal on Feb 29 -> Feb 28 next year', [leap.subs[0].renewsOn, leap.tasks.length, leap.tasks[0].dueDate], ['2029-02-28', 1, '2029-02-21']);
+      check('cancelled, monthly and still-to-find rows create nothing', [{ status: 'cancelled' }, { cycle: 'monthly' }, { toFind: true }].map(e => { const o = due(e); return [o.changed, o.tasks.length, o.subs[0].renewsOn]; }),
+        [[false, 0, '2028-02-29'], [false, 0, '2028-02-29'], [false, 0, '2028-02-29']]);
+    }
     // monthly rows and toFind rows never get one
     seed([], []);
     res = subs.createSubscription(subs.validateNew({ name: 'Mo', cycle: 'monthly', renewsOn: '2027-05-05', price: 3 }).value);
