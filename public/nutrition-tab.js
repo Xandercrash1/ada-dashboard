@@ -799,7 +799,7 @@
     if (a === 'nut') { S.nutOpen = S.nutOpen === t.dataset.k ? null : t.dataset.k; return render(); }
     if (a === 'help') { S.help[t.dataset.k] = !S.help[t.dataset.k]; return render(); }
     if (a === 'more') { S.more[t.dataset.k] = !S.more[t.dataset.k]; return render(); }
-    if (a === 'del-waist') { api('/api/nutrition/waists/' + t.dataset.id, { method: 'DELETE' }).then(async () => { await refreshView(); return loadHistory(); }).catch((e) => { S.err = e.message; render(); }); return; }
+    if (a === 'del-waist') { const id = t.dataset.id; window.adaConfirm({ title: 'Delete waist entry', message: 'Delete this waist entry?', confirmLabel: 'Delete', danger: true }).then(async (yes) => { if (!yes) return; await api('/api/nutrition/waists/' + id, { method: 'DELETE' }); await refreshView(); await loadHistory(); }).catch((e) => { S.err = e.message; render(); }); return; }
     if (a === 'review') return startReview(false);
     if (a === 'gen-plan') return genPlan();
     if (a === 'goal-new') { S.gs = { id: null, type: 'strength', title: '', target: '', deadline: '', status: 'active' }; return render(); }
@@ -841,7 +841,7 @@
     if (a === 'myfood') { const f = S.foods[Number(t.dataset.i)]; const s = S.sheet; s.chosen = null; s.name = f.name; s.serving = f.serving; s.per = Object.assign({}, f.per); s.servings = 1; s.source = 'myfood'; return keepScroll(render); }
     if (a === 'save-entry') return saveEntry();
     if (a === 'del-entry') { if (!confirm('Delete this food from your log?')) return; api('/api/nutrition/entries/' + S.sheet.id, { method: 'DELETE' }).then(() => { S.sheet = null; return loadDay(); }).catch((e) => { S.err = e.message; S.sheet = null; render(); }); return; }
-    if (a === 'del-weight') { api('/api/nutrition/weights/' + t.dataset.id, { method: 'DELETE' }).then(loadHistory).catch((e) => { S.err = e.message; render(); }); return; }
+    if (a === 'del-weight') { const id = t.dataset.id; window.adaConfirm({ title: 'Delete weigh-in', message: 'Delete this weigh-in?', confirmLabel: 'Delete', danger: true }).then(async (yes) => { if (!yes) return; await api('/api/nutrition/weights/' + id, { method: 'DELETE' }); await loadHistory(); }).catch((e) => { S.err = e.message; render(); }); return; }
     if (a === 'chip') return sendCoach(t.dataset.t);
     if (a === 'saveplan') return savePlan(Number(t.dataset.i), t.dataset.type);
     if (a === 'toggle-plan') { S.openPlan = S.openPlan === t.dataset.id ? null : t.dataset.id; return render(); }
