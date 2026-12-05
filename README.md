@@ -39,7 +39,7 @@ The Ada Operations Hub is a production Node.js + Express web dashboard running o
 
 ### Automation & Scripts
 * `GET /api/scripts`: Get script registry.
-* `POST /api/scripts/run`: Execute script (`{ id, customArgs }`).
+* `POST /api/scripts/run`: Execute script (`{ id, customArgs }`). Stops after 120s unless the entry in `scripts.json` sets `timeoutMs`.
 
 ### Interactive Terminal Console
 * `POST /api/terminal/exec`: Execute bash command directly on host (`{ command }`).

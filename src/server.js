@@ -14,6 +14,7 @@ const subscriptions = require('./subscriptions');
 require('./automation-rules');   // registers every task-automation rule (docs/TASK-AUTOMATION.md)
 const todoValidate = require('./todo-validate');
 const { cancelJob, cancelSessionJob } = require('./job-cancel');
+const { runScript } = require('./script-run');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -938,33 +939,8 @@ app.post('/api/scripts/run', (req, res) => {
   // right in its output box (seen in the designer chat, 2026-09-02).
   if (!selected) return res.status(404).json({ error: `Unknown script ID "${id}"`, available: scriptList.map(s => s.id) });
 
-  // Map the new schema to the old executor logic
-  selected.rawCmd = selected.command;
-  
-
-  const startTime = Date.now();
-  if (selected.rawCmd) {
-    exec(selected.rawCmd, (err, stdout, stderr) => {
-      const durationMs = Date.now() - startTime;
-      res.json({ success: !err, stdout: stdout || '', stderr: stderr || (err ? err.message : ''), durationMs });
-    });
-  } else {
-    const args = customArgs && customArgs.length ? customArgs : (selected.defaultArgs || []);
-    const scriptWorkingDir = path.dirname(selected.file);
-    const proc = spawn(selected.cmd, [selected.file, ...args], { cwd: scriptWorkingDir });
-    let stdout = '';
-    let stderr = '';
-
-    proc.stdout.on('data', data => stdout += data.toString());
-    proc.stderr.on('data', data => stderr += data.toString());
-
-    proc.on('close', code => {
-      const durationMs = Date.now() - startTime;
-      res.json({ success: code === 0, exitCode: code, stdout, stderr, durationMs });
-    });
-
-    proc.on('error', err => res.json({ success: false, error: err.message, stdout, stderr }));
-  }
+  // Time limit (the entry's timeoutMs, default 120s), output cap and single reply.
+  runScript(selected, customArgs, result => res.json(result));
 });
 
 // --- 4. INTERACTIVE SERVER TERMINAL CONSOLE API ---
