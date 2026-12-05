@@ -35,6 +35,32 @@
       const nativeFetch = window.fetch.bind(window);
       const PAGES_OK = [/^\/api\/me(\/(password|profile|avatar))?$/, /^\/api\/people$/, /^\/api\/(messages|sites)(\/|$)/, /^\/api\/pages(\/|$)/, /^\/api\/homepage$/, /^\/api\/templates(\/|$)/, /^\/api\/widgets\/sanitize$/,
         /^\/api\/(weather|glance|agent\/models)$/, /^\/api\/agenda(\/events(\/[^/]+)?)?$/, /^\/api\/todo(\/|$)/, /^\/api\/media\/(libraries|files|upload)$/, /^\/api\/agent\/(sessions|jobs)(\/|$)/, /^\/api\/user-projects(\/|$)/, /^\/api\/nutrition(\/|$)/, /^\/api\/kitchen(\/|$)/, /^\/api\/food-lookup$/, /^\/api\/login$/, /^\/api\/logout$/];
+      // Signed out while the page is open (fb-1796356914903): a 401 is confirmed with /api/me, then a banner
+      // offers sign-in. No automatic redirect, so typed text isn't lost.
+      let signedOutBusy = false;   // true while confirming, and for good once the banner is up
+      async function checkSignedOut(input) {
+        if (signedOutBusy) return;
+        const u = new URL((input && input.url) || String(input), location.href);
+        if (u.origin !== location.origin || !u.pathname.startsWith('/api/') || u.pathname === '/api/login') return;
+        signedOutBusy = true;
+        try { if ((await nativeFetch('/api/me', { cache: 'no-store' })).status === 401) return showSignedOut(); } catch (e) {}
+        signedOutBusy = false;
+      }
+      function showSignedOut() {
+        const bar = document.createElement('div');
+        bar.id = 'signed-out-banner';
+        bar.setAttribute('role', 'alert');
+        bar.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top, 0px) + 12px);left:50%;transform:translateX(-50%);z-index:2000;width:min(92vw,420px);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-radius:12px;background:#1e1b4b;color:#fff;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.4)';
+        const text = document.createElement('span');
+        text.textContent = 'You’ve been signed out';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = 'Sign in';
+        btn.style.cssText = 'flex:none;padding:6px 14px;border-radius:8px;background:#4f46e5;color:#fff;font-weight:600';
+        btn.onclick = () => { location.href = '/login?redirect=' + encodeURIComponent(location.pathname); };
+        bar.append(text, btn);
+        (document.body || document.documentElement).appendChild(bar);
+      }
       window.fetch = async function (input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
         const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
@@ -47,7 +73,9 @@
             return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
         }
-        return nativeFetch(input, init);
+        const res = await nativeFetch(input, init);
+        if (res.status === 401) checkSignedOut(input);   // not awaited: the caller gets its answer at once
+        return res;
       };
     })();
   </script>
