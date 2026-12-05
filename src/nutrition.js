@@ -863,6 +863,20 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
       save(user, d);
       res.status(201).json(entryView(e));
     }));
+    // Repeat a day, or one meal of it. Only the food itself is copied: not who logged it, its note or the Coach's portion base.
+    router.post('/entries/copy', guard((req, res, user) => {
+      const { from, to, meal } = req.body || {};
+      if (!isDate(from) || !isDate(to)) throw badRequest('from and to must be YYYY-MM-DD.');
+      if (from === to) throw badRequest('Pick two different days.');
+      if (meal !== undefined && !MEALS.includes(meal)) throw badRequest('meal must be breakfast, lunch, dinner or snack.');
+      const d = load(user);
+      const source = d.entries.filter((e) => e.date === from && (meal === undefined || e.meal === meal));
+      if (d.entries.length + source.length > MAX_ENTRIES) throw badRequest('The food log is full.');
+      const at = clock().toISOString();
+      for (const e of source) d.entries.push({ id: newId(), date: to, meal: e.meal, name: e.name, servings: e.servings, serving: e.serving, per: { ...e.per }, source: e.source, at });
+      if (source.length) save(user, d);
+      res.json({ copied: source.length });
+    }));
     router.patch('/entries/:id', guard((req, res, user) => {
       const d = load(user);
       const e = findById(d.entries, req.params.id);

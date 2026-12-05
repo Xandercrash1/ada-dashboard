@@ -36,7 +36,7 @@
   const input = 'w-full rounded-xl border border-gray-300 dark:border-white/10 bg-transparent px-3 py-2.5 text-base min-h-[44px] focus:outline-none focus:ring-2 focus:ring-indigo-500';
   const label = 'block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1';
 
-  const S = { tab: 'today', date: null, day: null, profile: null, targets: null, computed: null, hist: null, coach: null, plans: [], foods: [], limit: null, busy: false, sheet: null, err: '', msg: '', openPlan: null, loaded: false, view: null, wiz: null, ws: null, gs: null, dayWorkouts: [], lastChanges: [], jobKind: null, autoTried: false, skipSetup: false, autoRev: false, help: {}, more: {}, nutOpen: null };
+  const S = { tab: 'today', date: null, day: null, profile: null, targets: null, computed: null, hist: null, coach: null, plans: [], foods: [], limit: null, busy: false, sheet: null, err: '', msg: '', openPlan: null, loaded: false, view: null, wiz: null, ws: null, gs: null, dayWorkouts: [], lastChanges: [], jobKind: null, autoTried: false, skipSetup: false, autoRev: false, help: {}, more: {}, nutOpen: null, copying: false };
 
   const r0 = (n) => Math.round(n);
   const r1 = (n) => Math.round(n * 10) / 10;
@@ -141,15 +141,30 @@
         ${t ? '' : '<button data-act="goto" data-tab="profile" class="mt-1 text-sm text-indigo-500 underline">Set up your profile to get targets</button>'}${t ? `<div class="mt-1 text-xs text-indigo-500">${S.nutOpen === 'calories' ? 'Hide' : 'Tap for where it came from'}</div>` : ''}</div></div>${breakdownHtml('calories')}
       <div class="grid gap-3">${['protein', 'carbs', 'fat'].map(macroRow).join('')}</div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-gray-200 dark:border-white/10">${extras}</div></div>`;
+    const copyLabel = S.date === localToday() ? 'Copy from yesterday' : 'Copy from the day before';
+    const copyBtn = (m, text) => `<button data-act="copy-day" data-meal="${m}" class="${ghost} w-full text-sm" ${S.copying ? 'disabled' : ''}><i class="fa-solid fa-copy"></i> ${text}</button>`;
+    const copyAll = d && !d.entries.length ? copyBtn('', copyLabel + ' (whole day)') : '';
     const meals = MEALS.map(([m, name, icon]) => {
       const es = d ? d.entries.filter((e) => e.meal === m) : [];
       const sub = es.reduce((a, e) => a + e.total.calories, 0);
       return `<section class="${card} overflow-hidden"><div class="flex items-center justify-between px-4 py-3"><h3 class="font-semibold flex items-center gap-2"><i class="fa-solid ${icon} text-indigo-500 w-5 text-center"></i>${name}</h3><div class="flex items-center gap-3"><span class="text-sm text-gray-500 dark:text-gray-400">${es.length ? fmt(sub) + ' kcal' : ''}</span><button data-act="add" data-meal="${m}" class="${primary} !px-3 !py-1.5 !min-h-[40px]" aria-label="Add food to ${name}"><i class="fa-solid fa-plus"></i> Add</button></div></div>
-        ${es.map((e) => `<button data-act="edit" data-id="${esc(e.id)}" class="w-full text-left px-4 py-3 border-t border-gray-200 dark:border-white/10 flex justify-between gap-3 hover:bg-black/5 dark:hover:bg-white/5 min-h-[52px]"><span class="min-w-0"><span class="block truncate">${esc(e.name)}</span><span class="block text-xs text-gray-500 dark:text-gray-400">${esc(e.servings)} &times; ${esc(e.serving || 'serving')} &middot; P ${r0(e.total.protein)} C ${r0(e.total.carbs)} F ${r0(e.total.fat)}</span>${e.source === 'kitchen' && e.note ? `<span class="block text-[11px] text-indigo-500"><i class="fa-solid fa-kitchen-set"></i> ${esc(e.note)}</span>` : ''}</span><span class="shrink-0 font-medium">${fmt(e.total.calories)}</span></button>`).join('')}</section>`;
+        ${es.map((e) => `<button data-act="edit" data-id="${esc(e.id)}" class="w-full text-left px-4 py-3 border-t border-gray-200 dark:border-white/10 flex justify-between gap-3 hover:bg-black/5 dark:hover:bg-white/5 min-h-[52px]"><span class="min-w-0"><span class="block truncate">${esc(e.name)}</span><span class="block text-xs text-gray-500 dark:text-gray-400">${esc(e.servings)} &times; ${esc(e.serving || 'serving')} &middot; P ${r0(e.total.protein)} C ${r0(e.total.carbs)} F ${r0(e.total.fat)}</span>${e.source === 'kitchen' && e.note ? `<span class="block text-[11px] text-indigo-500"><i class="fa-solid fa-kitchen-set"></i> ${esc(e.note)}</span>` : ''}</span><span class="shrink-0 font-medium">${fmt(e.total.calories)}</span></button>`).join('')}${d && !es.length ? `<div class="px-4 pb-3">${copyBtn(m, copyLabel)}</div>` : ''}</section>`;
     }).join('');
     return `<div class="flex items-center justify-between gap-2"><button data-act="day" data-n="-1" class="${ghost} !px-4" aria-label="Previous day"><i class="fa-solid fa-chevron-left"></i></button>
       <div class="text-center"><div class="font-semibold text-lg">${esc(dayWords(S.date))}</div>${S.date !== localToday() ? `<button data-act="day" data-n="0" class="text-xs text-indigo-500">Back to today</button>` : `<div class="text-xs text-gray-500 dark:text-gray-400">${esc(S.date)}</div>`}</div>
-      <button data-act="day" data-n="1" class="${ghost} !px-4" aria-label="Next day"><i class="fa-solid fa-chevron-right"></i></button></div>${summary}${energyCard()}${renderTodayWorkout()}${meals}`;
+      <button data-act="day" data-n="1" class="${ghost} !px-4" aria-label="Next day"><i class="fa-solid fa-chevron-right"></i></button></div>${summary}${energyCard()}${renderTodayWorkout()}${copyAll}${meals}`;
+  }
+
+  async function copyFromDayBefore(meal) {
+    if (S.copying) return;
+    const to = S.date;
+    S.copying = true; S.err = ''; S.msg = ''; render();
+    try {
+      const r = await api('/api/nutrition/entries/copy', { method: 'POST', body: { from: shiftDate(to, -1), to, meal: meal || undefined } });
+      if (r.copied) S.hist = null; else S.msg = 'Nothing was logged there the day before, so there is nothing to copy.';
+      await loadDay();
+    } catch (e) { S.err = e.message; }
+    S.copying = false; render();
   }
 
   // ------------------------------------------------------------ add / edit sheet
@@ -834,6 +849,7 @@
     if (a === 'household-log') { const on = !!t.checked; api('/api/nutrition/settings', { method: 'PUT', body: { householdLog: on } }).then((st) => { if (S.view) S.view.settings = st; S.err = ''; S.msg = on ? 'The household can now log shared meals to your food log.' : 'Shared meal logging is off.'; render(); }).catch((e) => { S.err = e.message; render(); }); return; }
     if (a === 'day') { const n = Number(t.dataset.n); S.date = n === 0 ? localToday() : shiftDate(S.date, n); return loadDay(); }
     if (a === 'add') return openSheet({ meal: t.dataset.meal });
+    if (a === 'copy-day') return copyFromDayBefore(t.dataset.meal);
     if (a === 'edit') { const e = S.day.entries.find((x) => x.id === t.dataset.id); if (e) openSheet({ entry: e }); return; }
     if (a === 'sheet-close') { S.sheet = null; return render(); }
     if (a === 'search') return doSearch();

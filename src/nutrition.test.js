@@ -91,6 +91,47 @@ test('entries: totals, edit, delete; file is private (600) in a 700 dir', async 
   assert.strictEqual((await t.call('amy', '303', 'POST', '/entries', food({ meal: 'brunch' }))).status, 400);
   t.close();
 });
+test('copy a day or a meal: new ids, source untouched, bad dates and a full log refused', async (ctx) => {
+  const t = await setup();
+  ctx.after(() => t.close());   // closes even when an assertion fails, so the run never hangs
+  for (const [name, meal] of [['Oats', 'breakfast'], ['Rice', 'lunch'], ['Soup', 'lunch']]) await t.call('amy', '303', 'POST', '/entries', food({ name, meal }));
+  const f = path.join(t.dataDir, 'nutrition', 'amy.json');
+  const stored = JSON.parse(fs.readFileSync(f, 'utf8'));
+  Object.assign(stored.entries[0], { loggedBy: 'coach', logBase: { servings: 2 }, at: '2026-11-18T12:00:00.000Z' });
+  fs.writeFileSync(f, JSON.stringify(stored));
+  const before = (await t.call('amy', '303', 'GET', '/day?date=2026-11-18')).json;
+  const copy = (body, user = 'amy', role = '303') => t.call(user, role, 'POST', '/entries/copy', body);
+
+  const r = await copy({ from: '2026-11-18', to: '2026-11-19' });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.json.copied, 3);
+  const after = (await t.call('amy', '303', 'GET', '/day?date=2026-11-19')).json;
+  assert.strictEqual(after.entries.length, 3);
+  assert.deepStrictEqual(after.totals, before.totals);
+  const oldIds = before.entries.map((e) => e.id);
+  for (const e of after.entries) {
+    assert.strictEqual(e.date, '2026-11-19');
+    assert.ok(!oldIds.includes(e.id));
+    assert.ok(!('loggedBy' in e) && !('logBase' in e));
+    assert.notStrictEqual(e.at, '2026-11-18T12:00:00.000Z');
+  }
+  assert.strictEqual(new Set(after.entries.map((e) => e.id)).size, 3);
+  assert.deepStrictEqual((await t.call('amy', '303', 'GET', '/day?date=2026-11-18')).json.entries, before.entries);
+
+  assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-20', meal: 'lunch' })).json.copied, 2);
+  for (const bad of [{ from: '2026-02-30', to: '2026-11-21' }, { from: '2026-11-18', to: 'today' }, { from: '2026-11-18' }, { from: '2026-11-18', to: '2026-11-18' }, { from: '2026-11-18', to: '2026-11-21', meal: 'brunch' }]) {
+    assert.strictEqual((await copy(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-21' }, 'bob')).json.copied, 0);
+  assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-21' }, 'gus', 'guest')).status, 403);
+
+  // MAX_ENTRIES is 6000: with room for only 2 more, a 3-entry copy is refused whole.
+  const full = JSON.parse(fs.readFileSync(f, 'utf8'));
+  while (full.entries.length < 5998) full.entries.push({ ...full.entries[1], id: 'x' + full.entries.length, date: '2026-01-01' });
+  fs.writeFileSync(f, JSON.stringify(full));
+  assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-22' })).status, 400);
+  assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).entries.length, 5998);
+});
 test('isolation: user B cannot read, edit or delete user A data; admin sees only own', async () => {
   const t = await setup();
   const a = await t.call('amy', '303', 'POST', '/entries', food({ name: 'Secret cake' }));
