@@ -863,7 +863,7 @@
           <div class="flex items-center justify-between mb-3">
             <div>
               <h3 class="text-white font-bold text-sm"><i class="fa-solid fa-users text-sky-400 mr-2"></i>People</h3>
-              <p class="text-xs text-gray-400 mt-1">303 (household) accounts make their own pages and projects, see what's shared with them and Home, and use the AI features. Guests see Home only.</p>
+              <p class="text-xs text-gray-400 mt-1">303 (household) accounts make their own pages, projects and tasks, see Home and what's shared with them, and use Nutrition, Kitchen and the AI features. Guests can only view Home, plus pages, tasks and projects shared with them.</p>
             </div>
             <div class="flex gap-2 flex-shrink-0">
               <button onclick="inviteUser('303')" class="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"><i class="fa-solid fa-user-plus mr-1"></i>Invite 303</button>
@@ -6064,7 +6064,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       box.innerHTML = (Array.isArray(list) ? list : []).map(u => {
         const n = escapeHtml(u.username);
         const roleCtl = u.role === 'admin' ? '<span class="text-[11px] text-amber-400">Admin</span>'
-          : `<select onchange="setUserRole('${n}', this.value)" aria-label="Role for ${n}" class="bg-dark-card border border-white/10 rounded-lg text-xs text-white px-2 py-1.5">${['303', 'guest'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
+          : `<select onchange="setUserRole('${n}', this, '${escapeHtml(u.role)}')" data-name="${escapeHtml(u.displayName || u.username)}" aria-label="Role for ${n}"class="bg-dark-card border border-white/10 rounded-lg text-xs text-white px-2 py-1.5">${['303', 'guest'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
         return `<div class="flex flex-wrap items-center gap-3 py-3">
           ${personBadge(u, 32)}
           <div class="flex-1 min-w-[8rem]"><div class="text-sm text-white font-semibold">${escapeHtml(u.displayName || u.username)} ${u.disabled ? '<span class="text-[10px] text-rose-400 uppercase ml-1">disabled</span>' : ''}</div>
@@ -6119,7 +6119,13 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       if (!res.ok) showAppToast('Could not cancel the link', 'error');
       loadUsers();
     }
-    async function setUserRole(username, role) {
+    // Asks first: on a phone the dropdown is easy to mis-tap. Cancel puts the old role back.
+    async function setUserRole(username, select, oldRole) {
+      const role = select.value, name = select.dataset.name || username;
+      const sees = role === '303'
+        ? 'They will be able to make their own pages, projects and tasks, see Home and what is shared with them, and use Nutrition, Kitchen and the AI features.'
+        : 'They will only be able to view Home, plus pages, tasks and projects shared with them.';
+      if (!await adaConfirm({ title: `Make ${name} ${ROLE_LABEL[role]}?`, message: sees, confirmLabel: 'Change role' })) { select.value = oldRole; return; }
       const res = await fetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
       const data = await res.json().catch(() => ({}));
       showAppToast(res.ok ? `${username} is now ${ROLE_LABEL[role]}.` : (data.error || 'Could not change the role'), res.ok ? 'success' : 'error');
