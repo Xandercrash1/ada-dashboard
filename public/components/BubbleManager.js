@@ -8,7 +8,7 @@ class BubbleManager {
     // Create the container
     this.container = document.createElement('div');
     this.container.id = 'dynamic-bubbles-container';
-    this.container.className = 'fixed bottom-6 right-4 z-50 flex flex-col gap-4 items-end pointer-events-none';
+    this.container.className = 'fixed bottom-24 md:bottom-6 right-4 z-50 flex flex-col gap-4 items-end pointer-events-none';
     document.body.appendChild(this.container);
     
     // Listen for new messages
@@ -191,7 +191,7 @@ class BubbleManager {
       }
       
       b.el.innerHTML = `
-        <div class="bubble-expanded w-[24rem] max-w-[calc(100vw-2rem)] bg-dark-card border border-indigo-800/60 rounded-2xl shadow-2xl shadow-indigo-950/50 flex flex-col overflow-hidden">
+        <div class="bubble-expanded w-[24rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-8rem)] md:max-h-[calc(100dvh-3rem)] bg-dark-card border border-indigo-800/60 rounded-2xl shadow-2xl shadow-indigo-950/50 flex flex-col overflow-hidden">
           <div class="flex items-center justify-between gap-2 px-4 py-3 bg-gradient-to-r from-indigo-950/60 to-purple-950/60 border-b border-dark-border cursor-pointer" onclick="window.bubbleManager.minimizeBubble('${sessionId}')">
             <div class="flex items-center gap-2 min-w-0">
               ${session.emoji ? `<span class="text-base leading-none translate-y-[1px] block">${session.emoji}</span>` : `<i class="fa-solid ${session.role === 'designer' ? 'fa-wand-magic-sparkles' : 'fa-robot'} text-indigo-400"></i>`}
@@ -212,7 +212,7 @@ class BubbleManager {
           
           ${chipsHtml}
           
-          <div class="bubble-messages-box h-72 overflow-y-auto custom-scrollbar px-3 py-3 space-y-2 text-xs" id="bubble-msgs-${sessionId}">
+          <div class="bubble-messages-box h-72 min-h-0 overflow-y-auto custom-scrollbar px-3 py-3 space-y-2 text-xs" id="bubble-msgs-${sessionId}">
             ${msgsHtml}
             ${waitingHtml}
           </div>
