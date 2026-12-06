@@ -6063,11 +6063,15 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
     async function loadUsers() {
       const box = document.getElementById('users-list');
       if (!box) return;
-      let list = [], invites = [];
-      try { list = await (await fetch('/api/users')).json(); } catch (e) { list = []; }
-      try { invites = await (await fetch('/api/invites')).json(); } catch (e) { invites = []; }
+      const getList = async (url) => {
+        try { const r = await fetch(url); if (!r.ok) return null; const d = await r.json(); return Array.isArray(d) ? d : null; } catch (e) { return null; }
+      };
+      const list = await getList('/api/users');
+      const invites = await getList('/api/invites');
+      const failMsg = (text) => `<div class="flex items-center gap-3 py-3 text-xs text-rose-400"><span>${text}</span><button onclick="loadUsers()" class="px-2.5 py-1 rounded-lg border border-white/10 text-gray-300 hover:text-white">Retry</button></div>`;
       const me = window.ME || {};
-      box.innerHTML = (Array.isArray(list) ? list : []).map(u => {
+      if (list === null) box.innerHTML = failMsg("Couldn't load people");
+      else box.innerHTML = list.map(u => {
         const n = escapeHtml(u.username);
         const roleCtl = u.role === 'admin' ? '<span class="text-[11px] text-amber-400">Admin</span>'
           : `<select onchange="setUserRole('${n}', this, '${escapeHtml(u.role)}')" data-name="${escapeHtml(u.displayName || u.username)}" aria-label="Role for ${n}"class="bg-dark-card border border-white/10 rounded-lg text-xs text-white px-2 py-1.5">${['303', 'guest'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
@@ -6081,7 +6085,8 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         </div>`;
       }).join('') || '<p class="text-xs text-gray-400 py-3">No accounts yet.</p>';
       const inv = document.getElementById('invites-list');
-      if (inv) inv.innerHTML = (Array.isArray(invites) && invites.length) ? '<div class="text-[11px] font-semibold text-gray-400 uppercase tracking-wide pt-3">Open links</div>' + invites.map(x => `
+      if (inv && invites === null) inv.innerHTML = failMsg("Couldn't load open links");
+      else if (inv) inv.innerHTML = invites.length ? '<div class="text-[11px] font-semibold text-gray-400 uppercase tracking-wide pt-3">Open links</div>' + invites.map(x => `
         <div class="flex items-center gap-3 py-2 text-xs">
           <i class="fa-solid ${x.kind === 'reset' ? 'fa-key text-amber-400' : 'fa-envelope-open-text text-sky-400'}"></i>
           <div class="flex-1 text-gray-300">${x.kind === 'reset' ? 'Password reset for ' + escapeHtml(x.username) : 'Invite as ' + escapeHtml(ROLE_LABEL[x.role] || x.role)} · expires ${new Date(x.expiresAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div>
@@ -6107,22 +6112,28 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       };
     }
     async function inviteUser(role) {
-      const res = await fetch('/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
+      let res;
+      try { res = await fetch('/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) }); }
+      catch (e) { return showAppToast('Could not make the link — check your connection', 'error'); }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showAppToast(d.error || 'Could not make the link', 'error');
       showLink(`Invite as ${ROLE_LABEL[role]}`, d.url, 'Send this to the person. It works once and expires in 48 hours. They choose their own username and password.');
       loadUsers();
     }
     async function makeResetLink(username) {
-      const res = await fetch(`/api/users/${encodeURIComponent(username)}/reset-link`, { method: 'POST' });
+      let res;
+      try { res = await fetch(`/api/users/${encodeURIComponent(username)}/reset-link`, { method: 'POST' }); }
+      catch (e) { return showAppToast('Could not make the link — check your connection', 'error'); }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showAppToast(d.error || 'Could not make the link', 'error');
       showLink(`Password reset for ${username}`, d.url, 'Send this to them. It works once and expires in 48 hours. Their current sessions end when they set the new password.');
       loadUsers();
     }
     async function revokeInvite(id) {
-      const res = await fetch(`/api/invites/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) showAppToast('Could not cancel the link', 'error');
+      try {
+        const res = await fetch(`/api/invites/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!res.ok) showAppToast('Could not cancel the link', 'error');
+      } catch (e) { showAppToast('Could not cancel the link — check your connection', 'error'); }
       loadUsers();
     }
     // Asks first: on a phone the dropdown is easy to mis-tap. Cancel puts the old role back.
@@ -6132,14 +6143,18 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         ? 'They will be able to make their own pages, projects and tasks, see Home and what is shared with them, and use Nutrition, Kitchen and the AI features.'
         : 'They will only be able to view Home, plus pages, tasks and projects shared with them.';
       if (!await adaConfirm({ title: `Make ${name} ${ROLE_LABEL[role]}?`, message: sees, confirmLabel: 'Change role' })) { select.value = oldRole; return; }
-      const res = await fetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
+      let res;
+      try { res = await fetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) }); }
+      catch (e) { select.value = oldRole; return showAppToast('Could not change the role — check your connection', 'error'); }
       const data = await res.json().catch(() => ({}));
       showAppToast(res.ok ? `${username} is now ${ROLE_LABEL[role]}.` : (data.error || 'Could not change the role'), res.ok ? 'success' : 'error');
       loadUsers();
     }
     async function toggleUserDisabled(username, disabled) {
       if (disabled && !await adaConfirm({ title: `Disable ${username}?`, message: 'They are signed out at once and cannot sign in. What they made is kept.', confirmLabel: 'Disable', danger: true })) return;
-      const res = await fetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disabled }) });
+      let res;
+      try { res = await fetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disabled }) }); }
+      catch (e) { return showAppToast('Could not update — check your connection', 'error'); }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) showAppToast(data.error || 'Could not update', 'error');
       loadUsers();
