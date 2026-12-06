@@ -84,7 +84,28 @@
         <td class="py-2.5 whitespace-nowrap text-gray-500 dark:text-gray-400">${!gone && s.switchDue ? esc(dateLabel(s.switchDue)) : ''}</td></tr>`;
     };
     const body = live.map(one).join('') + (find.length ? sep('Still to find') + find.map(one).join('') : '') + (done.length ? sep('Cancelled') + done.map(one).join('') : '');
-    return `<div class="${card} overflow-x-auto"><table class="w-full text-sm text-left">
+    // Phone layout (below sm): one stacked row per subscription. Same data-act hooks as the table rows.
+    const stack = (s) => {
+      const gone = s.status === 'cancelled';
+      const notes = s.notes ? `<div class="text-xs text-gray-500 dark:text-gray-400 break-words">${esc(s.notes)}</div>` : '';
+      const renews = s.renewsOn && !gone ? `<div class="text-xs text-gray-500 dark:text-gray-400">Renews ${esc(dateLabel(s.renewsOn))}</div>` : '';
+      const pill = s.toFind && !gone
+        ? '<span class="text-xs font-semibold rounded-full px-2 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 whitespace-nowrap">Still to find</span>'
+        : gone
+        ? `<span class="text-xs text-gray-500 dark:text-gray-400">Cancelled ${esc(dateLabel(s.cancelledAt ? new Date(s.cancelledAt).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : ''))}</span>`
+        : s.onCard
+        ? '<span class="text-xs font-semibold rounded-full px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">On card</span>'
+        : `<button type="button" class="min-h-[32px] text-xs font-semibold rounded-full px-3 py-0.5 bg-rose-500/15 text-rose-500 cursor-pointer hover:bg-rose-500/30 focus:outline-none focus:ring-2 focus:ring-rose-500/50" title="Mark as on the card" data-act="oncard" data-id="${esc(s.id)}">No</button>`;
+      const due = !gone && s.switchDue ? `<span>Switch ${esc(dateLabel(s.switchDue))}</span>` : '';
+      return `<div class="border-t border-black/5 dark:border-white/10 py-2.5 cursor-pointer${gone ? ' opacity-50' : ''}" data-act="edit" data-id="${esc(s.id)}" title="Edit">
+        <div class="flex items-baseline justify-between gap-3"><span class="font-medium min-w-0 break-words${gone ? ' line-through' : ''}">${esc(s.name)}</span><span class="whitespace-nowrap">${s.price == null ? '<span class="text-gray-400">&mdash;</span>' : money(s.price)}</span></div>
+        ${notes}${renews}
+        <div class="mt-1 flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400"><span class="capitalize">${esc(s.cycle)}</span>${pill}${due}</div></div>`;
+    };
+    const head = (label) => `<div class="pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">${label}</div>`;
+    const list = live.map(stack).join('') + (find.length ? head('Still to find') + find.map(stack).join('') : '') + (done.length ? head('Cancelled') + done.map(stack).join('') : '');
+    return `<div class="${card} sm:hidden text-sm">${list}</div>
+    <div class="${card} overflow-x-auto hidden sm:block"><table class="w-full text-sm text-left">
       <thead><tr class="text-xs text-gray-500 dark:text-gray-400"><th class="pb-2 pr-3 font-medium">Subscription</th><th class="pb-2 pr-3 font-medium">Price</th><th class="pb-2 pr-3 font-medium">Cycle</th><th class="pb-2 pr-3 font-medium">On sub card</th><th class="pb-2 font-medium">Switch task due</th></tr></thead>
       <tbody>${body}</tbody></table></div>`;
   }
