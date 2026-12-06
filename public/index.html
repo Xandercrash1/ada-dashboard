@@ -7202,7 +7202,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       function render() {
         var meta = META[getMode()] || META.auto;
         // .ntf-bell borrows the button styling but is not a theme toggle (fb-1789013839607).
-        document.querySelectorAll('.theme-cycle:not(.ntf-bell)').forEach(function (b) {
+        document.querySelectorAll('.theme-cycle:not(.ntf-bell):not(.account-btn)').forEach(function (b) {
           b.title = 'Theme: ' + meta.label + ' — click to change';
           var ic = b.querySelector('i'); if (ic) ic.className = 'fa-solid ' + meta.icon;
           var lb = b.querySelector('.theme-cycle-label'); if (lb) lb.textContent = meta.label;
