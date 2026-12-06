@@ -43,7 +43,7 @@ const CATEGORIES = Object.keys(SHELF);
 
 // Keyword guesses for items typed in by hand (the assistant sends its own category).
 const GUESS = [
-  ['ground_meat', /\b(ground|mince[d]?|hamburgers?|burgers?|burger patt\w*|meatballs?)\b/], ['poultry', /\b(chicken|turkey|duck|wings?|drumsticks?|cornish hen)\b/],
+  ['ground_meat', /\b(ground (?:beef|pork|turkey|chicken|lamb|veal|bison|meat|sausage|chuck|round|sirloin)|mince[d]?|hamburgers?|burgers?|burger patt\w*|meatballs?)\b/], ['poultry', /\b(chicken|turkey|duck|wings?|drumsticks?|cornish hen)\b/],
   ['deli', /\b(bacon|ham|salami|pepperoni|hot ?dogs?|deli|sausage|prosciutto)\b/],
   ['fish', /\b(salmon|tuna steak|cod|tilapia|shrimp|fish|scallops?|crab|lobster)\b/],
   ['meat', /\b(steaks?|beef|pork|lamb|chops?|roasts?|ribs|veal|sirloin|ribeye|rib eye|tenderloin|brisket|filet mignon|flank|strip|t-bone|chuck|tri-tip|loin)\b/],
