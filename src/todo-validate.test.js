@@ -1,0 +1,43 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { normalizeTask } = require('./todo-validate');
+
+const sched = (o) => normalizeTask({ type: 'scheduled', name: 'n', project: 'P', priority: 'Medium', dueDate: '2026-12-08', ...o }, null);
+const recur = (o) => normalizeTask({ type: 'recurring', name: 'n', project: 'P', frequency: 'Daily', nextDue: '2026-12-08', ...o }, null);
+
+test('priority must be High, Medium or Low', () => {
+  for (const p of ['High', 'Medium', 'Low']) assert.strictEqual(sched({ priority: p }).task.priority, p);
+  for (const p of ['urgent', 'high', 'Med']) assert.ok(sched({ priority: p }).errors, p);
+  assert.strictEqual(sched({ priority: undefined }).task.priority, 'Low');
+});
+
+test('dueTime must be empty or like 3:30pm', () => {
+  for (const t of ['3:30pm', '12:05am', '12:00pm', '1:00am', '11:59pm']) {
+    assert.strictEqual(sched({ dueTime: t }).task.dueTime, t);
+    assert.strictEqual(recur({ dueTime: t }).task.dueTime, t);
+  }
+  assert.strictEqual(sched({ dueTime: null }).task.dueTime, null);
+  assert.strictEqual(sched({ dueTime: '' }).task.dueTime, '');
+  for (const t of ['15:30', '3:30 pm', '13:00pm', '0:30am', '3:60pm', '3:30PM', 'noon']) {
+    assert.ok(sched({ dueTime: t }).errors, t);
+    assert.ok(recur({ dueTime: t }).errors, t);
+  }
+});
+
+test('form time picker output passes', () => {
+  // Same conversion as todoTimeInputToOpaque in public/index.html.
+  const toOpaque = (hhmm) => { const [h, m] = hhmm.split(':'); const n = parseInt(h, 10); return `${n % 12 || 12}:${m}${n >= 12 ? 'pm' : 'am'}`; };
+  for (const v of ['00:00', '00:05', '09:30', '12:00', '13:45', '23:59']) assert.ok(sched({ dueTime: toOpaque(v) }).task, v);
+});
+
+test('stored legacy values do not block unrelated edits', () => {
+  const ex = { id: 'task-1', type: 'scheduled', name: 'n', project: 'P', priority: 'high', notes: 'by 8pm', dueDate: '2026-12-08', dueTime: '8pm' };
+  const r = normalizeTask({ notes: 'changed' }, ex);
+  assert.ok(r.task, JSON.stringify(r.errors));
+  assert.strictEqual(r.task.priority, 'high');
+  assert.strictEqual(r.task.dueTime, '8pm');
+  assert.ok(normalizeTask({ ...ex, name: 'renamed' }, ex).task, 'resending stored values is fine');
+  assert.ok(normalizeTask({ priority: 'urgent' }, ex).errors);
+  assert.ok(normalizeTask({ dueTime: '15:30' }, ex).errors);
+});

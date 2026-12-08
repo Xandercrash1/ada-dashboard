@@ -34,12 +34,29 @@ function parseDevices(v) {
   return list.every(x => DEVICES.includes(x)) ? list.sort() : null;
 }
 
+const VALID_PRIORITIES = ['High', 'Medium', 'Low'];
+
+// "3:30pm" / "12:05am" — the only form engine.timeToMinutes sorts by. Empty/null means untimed.
+function isValidDueTime(v) {
+  if (v === null || v === undefined || v === '') return true;
+  const m = /^(\d{1,2}):(\d{2})(am|pm)$/.exec(String(v));
+  return !!m && Number(m[1]) >= 1 && Number(m[1]) <= 12 && Number(m[2]) <= 59;
+}
+
 function normalizeTask(raw, existing) {
   const errors = [];
   raw = raw || {};
   existing = existing || null;
 
   const pick = (key, fallback) => (raw[key] !== undefined ? raw[key] : (existing ? existing[key] : fallback));
+  // Only check values the caller is newly setting: imported/stored tasks may carry legacy
+  // values (e.g. priority "high", dueTime "8pm") and an unrelated edit must not start failing.
+  const isNewValue = (key) => raw[key] !== undefined && !(existing && raw[key] === existing[key]);
+  const checkDueTime = () => {
+    if (isNewValue('dueTime') && !isValidDueTime(raw.dueTime)) {
+      errors.push(`dueTime must be empty or a time like "3:30pm" (got ${JSON.stringify(raw.dueTime)})`);
+    }
+  };
 
   const type = pick('type', undefined);
   if (!VALID_TYPES.includes(type)) {
@@ -55,6 +72,9 @@ function normalizeTask(raw, existing) {
 
   const priority = pick('priority', 'Low');
   if (typeof priority !== 'string' || !priority) errors.push('priority must be a non-empty string');
+  else if (isNewValue('priority') && !VALID_PRIORITIES.includes(priority)) {
+    errors.push(`priority must be one of ${VALID_PRIORITIES.join(', ')} (got ${JSON.stringify(priority)})`);
+  }
 
   const notesRaw = pick('notes', '');
   const notes = typeof notesRaw === 'string' ? notesRaw : '';
@@ -135,6 +155,7 @@ function normalizeTask(raw, existing) {
     }
     const dueTimeRaw = pick('dueTime', null);
     const dueTime = dueTimeRaw === null || dueTimeRaw === undefined ? null : String(dueTimeRaw);
+    checkDueTime();
 
     const endDateRaw = pick('endDate', null);
     let endDate = null;
@@ -172,6 +193,7 @@ function normalizeTask(raw, existing) {
     }
     const dueTimeRaw = pick('dueTime', null);
     const dueTime = dueTimeRaw === null || dueTimeRaw === undefined ? null : String(dueTimeRaw);
+    checkDueTime();
     Object.assign(task, { dueDate, dueTime });
   } else if (type === 'backlog') {
     // NOTE (contract §2 clarification, 2026-08-26): `added` is a provenance
@@ -197,4 +219,4 @@ function normalizeTask(raw, existing) {
   return { task };
 }
 
-module.exports = { normalizeTask, parseDevices, VALID_TYPES, DEVICES };
+module.exports = { normalizeTask, parseDevices, isValidDueTime, VALID_TYPES, VALID_PRIORITIES, DEVICES };
