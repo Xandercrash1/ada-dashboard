@@ -32,7 +32,8 @@
  *   GET    /meta                         categories, kinds, cycles, accounts (subscription card seeded on first load, with targetCents), bills, variable
  *   GET    /month?month=YYYY-MM          { spending:{expectedCents, soFarCents, …}, cashOut:{cents, byPayer}, cardChecks, byCategory, variable, priceNeeded, oneOffs, bills, subscriptions }
  *   POST   /accounts                     { name, kind: checking|savings|credit card|cash|other, last4?: '1234', autopay?: 125.00, dueDay?: 1–31,
- *                                          balance?: 1500.00 (optional, typed by Alex), apr?: 24.99 (percent, 0–60) }
+ *                                          balance?: 1500.00 (optional, typed by Alex), apr?: 24.99 (percent, 0–60),
+ *                                          limit?: 2000.00 (credit limit, optional; card checks then show the share used) }
  *   PATCH  /accounts/:id                 same fields, partial. The subscription card refuses `autopay`: its actual autopay changes only
  *                                          when its Subscriptions task is checked off (task rule money-autopay)
  *   DELETE /accounts/:id                 refused for the subscription card, or while expenses/bills point at it
@@ -586,7 +587,8 @@ function monthPlan(store, month, subs, now, subscriptionTarget) {
     const base = { accountId: a.id, name: a.name, last4: a.last4 || null, dueDay: a.dueDay || null, isSubscriptionCard: isSub, autopayCents: a.autopayCents == null ? null : a.autopayCents,
       chargesCents, recurringChargesCents: sum(on.filter(c => c.kind !== 'expense')), expenseChargesCents: expenseBasis.cents, expenseBasis: expenseBasis.basis, expenseMonths: expenseBasis.months,
       expensesThisMonthCents: sum(on.filter(c => c.kind === 'expense')), balanceAsOf: a.balanceAsOf || null,
-      paydownReservedCents: paydownReserved, bufferCents, balanceCents: a.balanceCents == null ? null : a.balanceCents, apr: a.apr == null ? null : a.apr };
+      paydownReservedCents: paydownReserved, bufferCents, balanceCents: a.balanceCents == null ? null : a.balanceCents, apr: a.apr == null ? null : a.apr,
+      limitCents: a.limitCents == null ? null : a.limitCents, usedPct: usedPct(a) };
     if (isSub) {
       const t = subscriptionTarget ? subscriptionTarget(subs) : null;
       base.targetCents = t ? t.cents : null;
@@ -611,6 +613,12 @@ function monthPlan(store, month, subs, now, subscriptionTarget) {
     cashOut: { cents: cashOutCents, byPayer },
     cardChecks, bills, subscriptions: subsRows, variable, oneOffs, byCategory, priceNeeded };
 }
+/** usedPct(a): the share of a card's credit limit in use, from the balance Alex entered (whole percent), or null. */
+function usedPct(a) {
+  if (!a || a.limitCents == null || a.limitCents <= 0 || a.balanceCents == null) return null;
+  return Math.round((a.balanceCents / a.limitCents) * 100);
+}
+
 /** monthsSince('2026-09-15', '2026-11-26') -> 2: whole months from the first date to the second (0 if none or later). */
 function monthsSince(from, to) {
   if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return 0;
@@ -925,6 +933,7 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
       const changed = !existing || existing.balanceCents !== v.balanceCents;
       if (changed) v.balanceAsOf = v.balanceCents == null ? null : nyDate(clock());   // the day the balance was entered
     }
+    if (b.limit !== undefined || !partial) v.limitCents = optCents(b.limit, errors, 'credit limit');   // optional, typed by Alex (fb-1796670014721)
     if (b.apr !== undefined || !partial) {
       if (b.apr === null || b.apr === '' || b.apr === undefined) v.apr = null;
       else { const n = typeof b.apr === 'number' ? b.apr : Number(String(b.apr).replace('%', '').trim());
@@ -1371,6 +1380,6 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
   return { mount, read, readSeeded, write, withLock, setSubscriptionAutopay, bak, lockFile, prunePreviews, file, dir, previews, addBill, updateBill, setVariable, plan, subscriptionAutopay, ensureSubscriptionCard, validateAccount, startImport, mapImport, commitImport, addManual, addExpectedPayback, receivePayback, setCategory, listTransactions, exportCsv };
 }
 
-module.exports = { create, gate, isAlexSession, moneyToolGuard, guardToolExecutor, STORE_MARKER, SUBSCRIPTION_CARD_SEED_CENTS, CLAUDE_DENY_SETTINGS, autopayRule, paybackRule, autopayFromTaskName, maskDigits, parseCsv, parseAmount, parseDate, cleanDescription, merchantOf, fingerprint, compileRules,
+module.exports = { create, gate, usedPct, isAlexSession, moneyToolGuard, guardToolExecutor, STORE_MARKER, SUBSCRIPTION_CARD_SEED_CENTS, CLAUDE_DENY_SETTINGS, autopayRule, paybackRule, autopayFromTaskName, maskDigits, parseCsv, parseAmount, parseDate, cleanDescription, merchantOf, fingerprint, compileRules,
   categorize, escapeCsvCell, detectProfile, resolveProfile, splitHeader, monthlyEquivalent, variableBudget, monthPlan, payoffEstimate, monthsSince, toCents, nyDate, localMonth, MAX_CENTS, KINDS, CYCLES, validateMapping, normalizeRows, summarize, monthTotals, addMonths,
   TAXONOMY, CATEGORIES, STARTER_RULES, BUILTIN_PROFILES };

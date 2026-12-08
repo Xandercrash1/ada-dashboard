@@ -552,6 +552,34 @@ test('payoff estimate: no APR = ignoring interest; with APR = monthly compoundin
   assert.equal(v.payoff.months, 56);
 });
 
+test('credit limit (fb-1796670014721): optional, validated, and the card check shows the share used', () => {
+  const { m } = budgetSetup();
+  // Validation: dollars to cents, blank allowed, bad values refused.
+  assert.equal(m.validateAccount({ name: 'Card', kind: 'credit card', limit: '1,500' }, false, null).value.limitCents, 150000);
+  assert.equal(m.validateAccount({ name: 'Card', kind: 'credit card', limit: '' }, false, null).value.limitCents, null);
+  assert.equal(m.validateAccount({ name: 'Card', kind: 'credit card' }, false, null).value.limitCents, null);
+  assert.ok(m.validateAccount({ name: 'Card', kind: 'credit card', limit: -5 }, false, null).errors);
+  assert.ok(m.validateAccount({ name: 'Card', kind: 'credit card', limit: 'lots' }, false, null).errors);
+  assert.ok(m.validateAccount({ name: 'Card', kind: 'credit card', limit: Infinity }, false, null).errors);
+  assert.equal(m.validateAccount({ limit: 900 }, true, { id: 'x', kind: 'credit card' }).value.limitCents, 90000);
+  assert.ok(!('limitCents' in m.validateAccount({ name: 'Renamed' }, true, { id: 'x', kind: 'credit card' }).value));
+  // Share used: balance / limit, whole percent; null without a balance or a limit.
+  assert.equal(money.usedPct({ balanceCents: 45000, limitCents: 150000 }), 30);
+  assert.equal(money.usedPct({ balanceCents: 1, limitCents: 300 }), 0);
+  assert.equal(money.usedPct({ balanceCents: null, limitCents: 150000 }), null);
+  assert.equal(money.usedPct({ balanceCents: 45000, limitCents: null }), null);
+  assert.equal(money.usedPct({ balanceCents: 45000, limitCents: 0 }), null);
+  const s = m.readSeeded();
+  s.accounts.push({ id: 'a', name: 'A', kind: 'credit card', autopayCents: 5000, balanceCents: 50000, limitCents: 100000 });
+  s.accounts.push({ id: 'b', name: 'B', kind: 'credit card', autopayCents: 5000, balanceCents: null, limitCents: 100000 });
+  m.write(s);
+  const checks = m.plan('2026-11').cardChecks;
+  const a = checks.find(c => c.name === 'A'), b = checks.find(c => c.name === 'B');
+  assert.deepEqual([a.limitCents, a.usedPct], [100000, 50]);
+  assert.deepEqual([b.limitCents, b.usedPct], [100000, null]);
+  assert.deepEqual([checks.find(c => c.isSubscriptionCard).limitCents, checks.find(c => c.isSubscriptionCard).usedPct], [null, null]);
+});
+
 test('variable budgets (S2): only full months after tracking started; estimate until then; 3-month average after', () => {
   const { m, setNow } = budgetSetup(new Date('2026-11-27T17:00:00Z'));
   m.readSeeded();

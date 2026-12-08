@@ -184,6 +184,7 @@
       ${c.isSubscriptionCard ? `<div class="${muted}">Linked to the Subscriptions page: target ${esc(usd(c.targetCents))}, set ${esc(usd(c.autopayCents))}${c.targetGapCents ? ` <span class="text-amber-600">(gap ${esc(usd(c.targetGapCents))})</span>` : ''}. Updates when you check off its autopay task.</div>` : ''}
       <div>Charges ${esc(usd(c.chargesCents))}/mo (bills and subscriptions ${esc(usd(c.recurringChargesCents))}, expenses ${esc(usd(c.expenseChargesCents))} ${c.expenseBasis === 'avg' ? 'avg of ' + esc(c.expenseMonths) + ' mo' : 'so far this month'})${c.isSubscriptionCard ? ` · ${esc(usd(c.paydownReservedCents))} paying down the old balance · ${esc(usd(c.bufferCents))} buffer` : ''}</div>
       <div class="font-medium ${c.status === 'short' ? 'text-rose-600 dark:text-rose-400' : c.status === 'no-autopay' ? 'text-amber-600' : 'text-emerald-600 dark:text-emerald-400'}">${esc(c.message)}</div>
+      ${c.limitCents != null ? `<div class="${muted}">Limit ${esc(usd(c.limitCents))}${c.usedPct != null ? ` · <span class="${c.usedPct > 30 ? 'text-amber-600' : ''}">${esc(c.usedPct)}% used</span>` : ''}</div>` : ''}
       ${c.balanceCents ? `<div class="${muted}">Balance ${esc(usd(c.balanceCents))}${c.balanceAsOf ? ' as of ' + esc(c.balanceAsOf) : ''}${c.apr != null ? ' at ' + esc(c.apr) + '% APR' : ''}</div>${payoffText(c.payoff)}` : ''}</div>`).join('');
     const payers = co.byPayer.map((x) => `<tr class="${tr}"><td class="py-1.5 pr-3">${esc(x.name)}${x.unset ? ` <span class="${muted}">(set a payer)</span>` : ''}</td>
       <td class="py-1.5 pr-3 ${muted}">${x.kind === 'credit card' ? (x.autopayMissing ? 'card payment not set' : 'card payment') : 'paid directly'}</td><td class="py-1.5 text-right">${esc(usd(x.cents))}</td></tr>`).join('');
@@ -251,7 +252,7 @@
     const m = S.meta, e = S.edit && S.edit.kind === 'card' ? S.edit.item : null;
     const rows = m.accounts.map((a) => `<tr class="${tr} align-top"><td class="py-2 pr-3"><div class="font-medium">${esc(a.name)}${a.last4 ? ' ••' + esc(a.last4) : ''}</div><div class="${muted}">${esc(a.kind)}</div></td>
       <td class="py-2 pr-3 whitespace-nowrap">${a.isSubscriptionCard ? `set ${esc(usd(a.autopayCents))} · target ${esc(usd(a.targetCents))} <span class="text-xs font-semibold rounded-full px-2 py-0.5 bg-indigo-500/15 text-indigo-500">linked: Subscriptions</span>` : a.autopayCents == null ? `<span class="${muted}">no autopay set</span>` : esc(usd(a.autopayCents))}</td>
-      <td class="py-2 pr-3">${a.dueDay ? 'due day ' + esc(a.dueDay) : ''}${a.balanceCents != null ? `<div class="${muted}">balance ${esc(usd(a.balanceCents))}${a.balanceAsOf ? ' (' + esc(a.balanceAsOf) + ')' : ''}${a.apr != null ? ' · ' + esc(a.apr) + '% APR' : ''}</div>` : ''}</td>
+      <td class="py-2 pr-3">${a.dueDay ? 'due day ' + esc(a.dueDay) : ''}${a.balanceCents != null ? `<div class="${muted}">balance ${esc(usd(a.balanceCents))}${a.balanceAsOf ? ' (' + esc(a.balanceAsOf) + ')' : ''}${a.apr != null ? ' · ' + esc(a.apr) + '% APR' : ''}</div>` : ''}${a.limitCents != null ? `<div class="${muted}">limit ${esc(usd(a.limitCents))}</div>` : ''}</td>
       <td class="py-2 whitespace-nowrap"><button type="button" class="text-xs hover:underline mr-2" data-act="editcard" data-id="${esc(a.id)}">Edit</button>${a.isSubscriptionCard ? '' : `<button type="button" class="text-xs text-rose-500 hover:underline" data-act="delacct" data-id="${esc(a.id)}">Delete</button>`}</td></tr>`).join('');
     const f = e || { name: '', kind: 'credit card', last4: '', autopayCents: null, dueDay: '' };
     const sub = !!(e && e.isSubscriptionCard);
@@ -262,7 +263,8 @@
         ${sub ? `<div class="${input} ${muted}">Autopay set ${esc(usd(f.autopayCents))} (target ${esc(usd(f.targetCents))}): changes when you check off its Subscriptions task</div>` : `<input id="acct-autopay" class="${input}" placeholder="Monthly autopay (optional)" inputmode="decimal" value="${f.autopayCents == null ? '' : esc((f.autopayCents / 100).toFixed(2))}">`}
         <input id="acct-due" class="${input}" placeholder="Due day (optional)" inputmode="numeric" value="${esc(f.dueDay || '')}">
         <input id="acct-balance" class="${input}" placeholder="Balance owed (optional)" inputmode="decimal" value="${f.balanceCents == null ? '' : esc((f.balanceCents / 100).toFixed(2))}">
-        <input id="acct-apr" class="${input}" placeholder="APR % (optional)" inputmode="decimal" value="${f.apr == null ? '' : esc(f.apr)}"></div>
+        <input id="acct-apr" class="${input}" placeholder="APR % (optional)" inputmode="decimal" value="${f.apr == null ? '' : esc(f.apr)}">
+        <input id="acct-limit" class="${input}" placeholder="Credit limit (optional)" inputmode="decimal" value="${f.limitCents == null ? '' : esc((f.limitCents / 100).toFixed(2))}"></div>
       <div class="flex gap-2"><button type="button" class="${primary}" data-act="${e ? 'savecard' : 'addacct'}" ${e ? `data-id="${esc(e.id)}"` : ''}>${e ? 'Save' : 'Add'}</button>${e ? `<button type="button" class="${ghost}" data-act="cancel-edit">Cancel</button>` : ''}</div></div>`;
     const vars = m.variable.map((v) => `<tr class="${tr}"><td class="py-2 pr-3">${esc(v.category)}</td><td class="py-2 pr-3">${v.estimateCents == null ? `<span class="${muted}">no estimate</span>` : esc(usd(v.estimateCents)) + '/mo'}</td>
       <td class="py-2"><button type="button" class="text-xs text-rose-500 hover:underline" data-act="unvar" data-cat="${esc(v.category)}">Remove</button></td></tr>`).join('');
@@ -338,7 +340,7 @@
     if (act === 'delacct') { if (!confirm('Delete this account?')) return; return run(() => api('/accounts/' + encodeURIComponent(id), { method: 'DELETE' })); }
     if (act === 'delprof') { if (!confirm('Delete this profile?')) return; return run(() => api('/profiles/' + encodeURIComponent(id), { method: 'DELETE' })); }
     if (act === 'delrule') { if (!confirm('Delete this rule?')) return; return run(() => api('/rules/' + encodeURIComponent(id), { method: 'DELETE' })); }
-    const cardBody = () => { const b = { name: val('acct-name'), kind: val('acct-kind'), last4: val('acct-last4') || null, dueDay: val('acct-due') || null, balance: val('acct-balance') || null, apr: val('acct-apr') || null };
+    const cardBody = () => { const b = { name: val('acct-name'), kind: val('acct-kind'), last4: val('acct-last4') || null, dueDay: val('acct-due') || null, balance: val('acct-balance') || null, apr: val('acct-apr') || null, limit: val('acct-limit') || null };
       if (document.getElementById('acct-autopay')) b.autopay = val('acct-autopay') || null; return b; };
     if (act === 'addacct') return run(async () => { await api('/accounts', { method: 'POST', body: cardBody() }); S.msg = 'Card added.'; });
     if (act === 'editcard') { S.edit = { kind: 'card', item: S.meta.accounts.find((a) => a.id === id) }; return render(); }
