@@ -16,7 +16,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const DATA_DIR = path.join(__dirname, '../data');
+// TODO_DATA_DIR lets tests point the store at a temp directory; unset in normal use.
+const DATA_DIR = process.env.TODO_DATA_DIR || path.join(__dirname, '../data');
 const TASKS_FILE = path.join(DATA_DIR, 'todo_tasks.json');
 const COMPLETED_FILE = path.join(DATA_DIR, 'todo_completed.json');
 const LOCK_FILE = path.join(DATA_DIR, '.todo.lock');
@@ -64,9 +65,38 @@ function atomicWriteJson(filePath, data) {
 // create-exclusive lockfile with a bounded wait and stale-lock reclaim.
 // Every store mutation (create/update/delete/complete/rollForward-persist)
 // in both server.js and todo-cli.js goes through withLock().
-const LOCK_STALE_MS = 5000;   // a lock this old is presumed abandoned (crashed holder)
+// The lock file holds a unique token (pid + random). A stale lock is reclaimed by
+// renaming it to a unique name (only one waiter's rename can succeed), and
+// releaseLock only removes the file if it still holds our own token, so one
+// process can never delete a lock another process has just taken.
+const LOCK_STALE_MS = 30000;  // a lock this old is presumed abandoned (crashed holder); well above any slow write
 const LOCK_RETRY_MS = 15;
 const LOCK_MAX_WAIT_MS = 3000;
+let heldToken = null;
+
+function newToken() {
+  return `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readLockToken(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (_) { return null; }
+}
+
+// Try to move a stale lock out of the way. Returns once done or lost the race; the caller retries the open.
+function reclaimStaleLock(seenToken) {
+  const aside = `${LOCK_FILE}.stale-${newToken()}`;
+  try {
+    fs.renameSync(LOCK_FILE, aside);
+  } catch (_) {
+    return; // someone else moved it first — fine, retry the open
+  }
+  if (readLockToken(aside) !== seenToken) {
+    // Between our check and the rename another waiter reclaimed the stale lock and took a fresh one,
+    // and we moved theirs. Put it back (link fails if a newer lock already exists).
+    try { fs.linkSync(aside, LOCK_FILE); } catch (_) { /* a newer lock is in place */ }
+  }
+  try { fs.unlinkSync(aside); } catch (_) { /* already gone */ }
+}
 
 function sleepMs(ms) {
   // Synchronous, non-spinning sleep — blocks this process's thread without
@@ -82,16 +112,18 @@ function acquireLock() {
   const start = Date.now();
   for (;;) {
     try {
+      const token = newToken();
       const fd = fs.openSync(LOCK_FILE, 'wx');
-      fs.writeSync(fd, String(process.pid));
-      fs.closeSync(fd);
+      try { fs.writeSync(fd, token); } finally { fs.closeSync(fd); }
+      heldToken = token;
       return;
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
       try {
+        const seenToken = readLockToken(LOCK_FILE);
         const age = Date.now() - fs.statSync(LOCK_FILE).mtimeMs;
-        if (age > LOCK_STALE_MS) {
-          fs.unlinkSync(LOCK_FILE); // reclaim a lock left by a process that crashed without cleanup
+        if (seenToken !== null && age > LOCK_STALE_MS) {
+          reclaimStaleLock(seenToken); // a lock left by a process that crashed without cleanup
           continue;
         }
       } catch (_) {
@@ -106,6 +138,10 @@ function acquireLock() {
 }
 
 function releaseLock() {
+  const token = heldToken;
+  heldToken = null;
+  // Only remove the lock if it is still ours; if it was reclaimed, it now belongs to someone else.
+  if (token === null || readLockToken(LOCK_FILE) !== token) return;
   try {
     fs.unlinkSync(LOCK_FILE);
   } catch (_) {
@@ -144,6 +180,10 @@ module.exports = {
   readCompleted,
   writeCompleted,
   withLock,
+  acquireLock,
+  releaseLock,
+  LOCK_FILE,
+  LOCK_STALE_MS,
   atomicWriteJson,
   readJsonStoreOrThrow
 };
