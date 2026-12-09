@@ -70,11 +70,12 @@
   }
   function recipeRow(r) {
     const have = R_have(r);
-    return `<li class="py-2"><details><summary class="flex items-center justify-between gap-2 cursor-pointer list-none"><span class="min-w-0"><span class="font-medium">${esc(r.name)}</span> <span class="text-xs text-gray-500">serves ${r.servings}${r.per ? ` · ${qty(r.per.calories)} kcal a serving` : ''}</span><br><span class="text-xs ${have.missing ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}">${have.missing ? `missing ${have.missing} of ${have.total}` : 'you have everything'}</span></span>
+    const sure = S.confirmDel === r.id;
+    return `<li class="py-2"><details ${sure ? 'open' : ''}><summary class="flex items-center justify-between gap-2 cursor-pointer list-none"><span class="min-w-0"><span class="font-medium">${esc(r.name)}</span> <span class="text-xs text-gray-500">serves ${r.servings}${r.per ? ` · ${qty(r.per.calories)} kcal a serving` : ''}</span><br><span class="text-xs ${have.missing ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}">${have.missing ? `missing ${have.missing} of ${have.total}` : 'you have everything'}</span></span>
       <button class="${btn} bg-emerald-600 text-white !min-h-[36px] !px-3 shrink-0" data-act="cook" data-id="${r.id}"><i class="fa-solid fa-fire-burner"></i> Cook</button></summary>
       <ul class="mt-2 text-sm space-y-0.5">${r.ingredients.map((x) => `<li>${x.qty ? amount(x.qty, x.unit) + ' ' : ''}${esc(x.name)}</li>`).join('')}</ul>
       ${r.steps ? `<p class="mt-2 text-sm whitespace-pre-line text-gray-600 dark:text-gray-300">${esc(r.steps)}</p>` : ''}
-      <button class="mt-2 text-xs text-rose-500 min-h-[36px]" data-act="recipe-del" data-id="${r.id}">Delete recipe</button></details></li>`;
+      <button class="mt-2 text-xs min-h-[36px] ${sure ? 'bg-rose-600 text-white font-semibold rounded-lg px-3' : 'text-rose-500'}" data-act="recipe-del" data-id="${r.id}">${sure ? 'Tap again to delete' : 'Delete recipe'}</button></details></li>`;
   }
   // Rough "do I have it" for the recipe list (the server does the real check when cooking).
   function R_have(r) {
@@ -281,7 +282,13 @@
     else if (a === 'plan-open') { S.planOpen = S.planOpen === t.dataset.date ? null : t.dataset.date; render(); }
     else if (a === 'plan-close') { S.planOpen = null; render(); }
     else if (a === 'plan-del') run(api(`/plan/${id}`, { method: 'DELETE' }));
-    else if (a === 'recipe-del') run(api(`/recipes/${id}`, { method: 'DELETE' }), 'Recipe deleted.');
+    else if (a === 'recipe-del') {
+      clearTimeout(S.confirmTimer);
+      if (S.confirmDel !== id) {
+        S.confirmDel = id; render();
+        S.confirmTimer = setTimeout(() => { S.confirmDel = null; render(); }, 4000);
+      } else { S.confirmDel = null; run(api(`/recipes/${id}`, { method: 'DELETE' }), 'Recipe deleted.'); }
+    }
     else if (a === 'item-open') { S.editId = S.editId === id ? null : id; render(); }
     else if (a === 'item-use') { const q = Number((document.getElementById('kit-use-' + id) || {}).value); run(api(`/items/${id}/use`, { method: 'POST', body: { qty: q } }), 'Updated.'); }
     else if (a === 'item-move') run(api(`/items/${id}`, { method: 'PATCH', body: { location: t.dataset.to } }), `Moved to the ${t.dataset.to}. Its use-by date was worked out again.`);
