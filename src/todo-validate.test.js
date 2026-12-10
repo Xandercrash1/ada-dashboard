@@ -31,6 +31,17 @@ test('form time picker output passes', () => {
   for (const v of ['00:00', '00:05', '09:30', '12:00', '13:45', '23:59']) assert.ok(sched({ dueTime: toOpaque(v) }).task, v);
 });
 
+test('a task stored or sent with several computers in `device` can be edited', () => {
+  const ex = { id: 'task-1', type: 'scheduled', name: 'n', project: 'P', priority: 'Low', dueDate: '2026-12-08', device: 'adaone,mac' };
+  for (const patch of [{ notes: 'changed' }, { device: 'adaone,mac' }, { device: ['adaone', 'mac'] }]) {
+    const r = normalizeTask(patch, ex);
+    assert.ok(r.task, JSON.stringify(r.errors));
+    assert.deepStrictEqual(r.task.devices, ['adaone', 'mac']);
+    assert.strictEqual(r.task.device, null);
+  }
+  assert.ok(normalizeTask({ device: 'mac,toaster' }, ex).errors);
+});
+
 test('stored legacy values do not block unrelated edits', () => {
   const ex = { id: 'task-1', type: 'scheduled', name: 'n', project: 'P', priority: 'high', notes: 'by 8pm', dueDate: '2026-12-08', dueTime: '8pm' };
   const r = normalizeTask({ notes: 'changed' }, ex);

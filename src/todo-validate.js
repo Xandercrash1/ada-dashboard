@@ -99,6 +99,9 @@ function normalizeTask(raw, existing) {
     if (deviceRaw !== undefined && deviceRaw !== null && deviceRaw !== '') errors.push('set either device or devices, not both');
   } else if (raw.device !== undefined || raw.devices !== undefined) { deviceRaw = raw.device; devicesRaw = null; }
   else { deviceRaw = existing ? existing.device : null; devicesRaw = existing ? existing.devices : null; }
+  // A list in `device` ("adaone,mac" as some tasks are stored, an array, or "any") means `devices`.
+  const isList = Array.isArray(deviceRaw) || (typeof deviceRaw === 'string' && (deviceRaw.includes(',') || deviceRaw.trim().toLowerCase() === 'any'));
+  if (isList && (devicesRaw === null || devicesRaw === undefined || devicesRaw === '')) { devicesRaw = deviceRaw; deviceRaw = null; }
   let devList = parseDevices(devicesRaw);
   if (devList === null) { errors.push(`devices must be a list of: ${DEVICES.join(', ')}`); devList = []; }
   let device = deviceRaw === null || deviceRaw === undefined || deviceRaw === '' ? null : String(deviceRaw).trim().toLowerCase();
