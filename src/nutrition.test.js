@@ -60,7 +60,7 @@ function setup(opts = {}) {
   const limits2 = aiLimits.create({ dataDir, clock });
   const n = nutrition.create({ dataDir, limits: limits2, runCoach, clock, lookup: opts.lookup || null });
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '10mb' }));
   app.use((req, res, next) => { const u = req.headers['x-user']; req.user = u ? { username: u, role: req.headers['x-role'] || '303' } : null; next(); });
   n.mount(app, { ownerName: (req) => req.user.username });
   return new Promise((ok) => {
@@ -886,6 +886,69 @@ test('after a log the page states the day totals, not the model; context carries
   await t2.call('amy', '303', 'POST', '/coach', { message: 'weighed 197' }); const s2 = await finish(t2, 'amy', '303');
   assert.ok(!s2.messages.at(-1).content.includes('now:'), 'no totals line when only weight was logged');
   t.close(); t2.close();
+});
+
+// ---- nutrition label photos
+const PNG = { type: 'image/png', data: Buffer.from('89504e470d0a1a0a0000', 'hex').toString('base64') };
+
+test('label photo: checked, sent to the Coach only for that turn, logged with label figures, never stored', async (ctx) => {
+  const seen = [];
+  const item = { kind: 'food', brand: 'Acme', name: 'Granola', grams: 55, servings: 1.5, kcal: 250, protein: 6, carbs: 36, fat: 9, meal: 'breakfast' };
+  const t = await setup({ lookup: async () => { throw new Error('a label is never looked up'); }, runCoach: async (x) => {
+    seen.push(x);
+    return logReply([item, { kind: 'weight', kg: 80 }]) + '\n<adjust>{"targets":{"calories":900}}</adjust>';
+  } });
+  ctx.after(() => t.close());
+  assert.strictEqual((await t.call('amy', '303', 'POST', '/coach', { message: 'I ate 1.5 servings', image: PNG })).status, 202);
+  const s = await finish(t, 'amy', '303');
+  assert.deepStrictEqual(seen[0].image, PNG);
+  assert.strictEqual(s.logged.length, 1, 'only the labelled food');
+  const e = (await t.call('amy', '303', 'GET', '/day')).json.entries[0];
+  assert.strictEqual(e.source, 'label'); assert.strictEqual(e.total.calories, 375);
+  assert.strictEqual(s.changes.length, 0);
+  const file = fs.readFileSync(path.join(t.dataDir, 'nutrition', 'amy.json'), 'utf8');
+  assert.ok(!file.includes(PNG.data), 'the photo is not kept');
+  assert.strictEqual(s.messages[0].content, '[Photo of a nutrition label] I ate 1.5 servings');
+  await t.call('amy', '303', 'POST', '/coach', { message: 'thanks' }); await finish(t, 'amy', '303');
+  assert.strictEqual(seen[1].image, undefined);
+});
+
+test('label photo: wrong type, wrong content, over 5 MB and guests are refused without a Coach call or limit use', async (ctx) => {
+  const t = await setup();
+  ctx.after(() => t.close());
+  const big = Buffer.alloc(5 * 1024 * 1024 + 1); Buffer.from(PNG.data, 'base64').copy(big);
+  for (const image of [{ type: 'image/gif', data: PNG.data }, { type: 'image/jpeg', data: PNG.data }, { type: 'image/png', data: big.toString('base64') }, 'nope']) {
+    assert.strictEqual((await t.call('amy', '303', 'POST', '/coach', { message: 'one', image })).status, 400);
+  }
+  assert.strictEqual((await t.call('gus', 'guest', 'POST', '/coach', { image: PNG })).status, 403);
+  assert.strictEqual(t.calls.length, 0);
+  assert.strictEqual((await t.call('amy', '303', 'GET', '/state')).json.limit.left, 20);
+});
+
+test('label photo: the real runner hands claude the image on stdin, with no tools', async (ctx) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-claude-')), seen = path.join(bin, 'seen.json');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+let input = ''; process.stdin.on('data', (d) => { input += d; }).on('end', () => {
+  require('fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.slice(2), input }));
+  console.log(JSON.stringify({ type: 'system' }));
+  console.log(JSON.stringify({ type: 'result', is_error: false, result: 'How much did you eat?' }));
+});
+`, { mode: 0o755 });
+  const oldPath = process.env.PATH; process.env.PATH = bin + path.delimiter + oldPath;
+  const app = express(); app.use(express.json());
+  app.use((req, res, next) => { req.user = { username: 'amy', role: '303' }; next(); });
+  nutrition.create({ dataDir: bin }).mount(app, { ownerName: () => 'amy' });
+  const server = await new Promise((ok) => { const sv = app.listen(0, '127.0.0.1', () => ok(sv)); });
+  ctx.after(() => { process.env.PATH = oldPath; server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/api/nutrition/coach`;
+  await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'log this', image: PNG }) });
+  let s;
+  for (let i = 0; i < 300; i++) { s = await (await fetch(url + '/status')).json(); if (s.state !== 'running') break; await new Promise((ok) => setTimeout(ok, 20)); }
+  assert.strictEqual(s.messages.at(-1).content, 'How much did you eat?');
+  const got = JSON.parse(fs.readFileSync(seen, 'utf8'));
+  assert.strictEqual(got.args[got.args.indexOf('--input-format') + 1], 'stream-json');
+  assert.strictEqual(got.args[got.args.indexOf('--tools') + 1], '');
+  assert.strictEqual(JSON.parse(got.input).message.content[0].source.data, PNG.data);
 });
 
 // ---- Kitchen to Nutrition (2026-11-25): opt-in setting and the household write path

@@ -334,9 +334,10 @@
       <div class="flex items-center justify-between gap-2"><h3 class="font-semibold"><i class="fa-solid fa-comments text-indigo-500 mr-2"></i>Coach</h3><div class="text-xs text-gray-500 dark:text-gray-400 text-right" id="nut-limit">${esc(limText)}</div></div>
       <p class="text-xs text-gray-500 dark:text-gray-400">General wellness guidance, not medical advice. For health conditions, pregnancy, eating-disorder worries or anyone under 18, please talk to a doctor or dietitian.</p>
       <div id="nut-chat" class="space-y-3 max-h-[52vh] overflow-y-auto pr-1" aria-live="polite">${msgs || '<p class="text-sm text-gray-500 dark:text-gray-400">Ask about your food, a diet plan, or a workout plan. The Coach knows your profile, targets and the last two weeks of your log.</p>'}${S.busy ? `<div class="flex"><div class="rounded-2xl bg-black/5 dark:bg-white/10 px-3.5 py-2.5 text-sm text-gray-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>${S.jobKind === 'review' ? 'Reviewing your progress…' : 'Thinking… plans can take a minute'}</div></div>` : ''}</div>
+      <p class="text-xs text-gray-500 dark:text-gray-400">To log from a nutrition label, type how much you ate, then tap the camera.</p>
       ${c.messages.length ? '' : `<div class="flex flex-wrap gap-2">${chips.map((x) => `<button data-act="chip" data-t="${esc(x)}" class="text-sm px-3 py-2 rounded-full border border-gray-300 dark:border-white/10 min-h-[40px]">${esc(x)}</button>`).join('')}</div>`}
       ${out ? `<div class="text-sm text-amber-500 border border-amber-500/30 bg-amber-500/10 rounded-xl px-3 py-2">That's all your Coach messages for today. They come back at midnight (Eastern).</div>` : ''}
-      <form data-form="coach" class="flex gap-2 items-end"><textarea id="nut-input" rows="2" maxlength="2000" placeholder="${out ? 'No messages left today' : 'Message the Coach…'}" class="${input} resize-none" ${out || S.busy ? 'disabled' : ''}></textarea><button class="${primary} h-[44px]" ${out || S.busy ? 'disabled' : ''} aria-label="Send"><i class="fa-solid fa-paper-plane"></i></button></form>
+      <form data-form="coach" class="flex gap-2 items-end"><textarea id="nut-input" rows="2" maxlength="2000" placeholder="${out ? 'No messages left today' : 'Message the Coach…'}" class="${input} resize-none" ${out || S.busy ? 'disabled' : ''}></textarea><label class="h-[44px] w-[44px] shrink-0 flex items-center justify-center rounded-xl border border-gray-300 dark:border-white/20 cursor-pointer ${out || S.busy ? 'opacity-50' : ''}" title="Photo of a nutrition label"><i class="fa-solid fa-camera"></i><input type="file" data-photo accept="image/jpeg,image/png,image/webp" class="sr-only" aria-label="Upload a photo of a nutrition label" ${out || S.busy ? 'disabled' : ''}></label><button class="${primary} h-[44px]" ${out || S.busy ? 'disabled' : ''} aria-label="Send"><i class="fa-solid fa-paper-plane"></i></button></form>
       ${(() => { const rc = (S.view ? S.view.changes : []).filter((x) => x.who === 'ai' && !x.undone && Date.now() - Date.parse(x.at) < 864e5).slice(0, 3); return rc.length ? `<div class="space-y-2"><div class="text-xs font-medium text-gray-500">Recent changes by the Coach</div>${changeCards(rc)}</div>` : ''; })()}
       ${c.messages.length ? `<div class="text-right"><button data-act="clear-chat" class="text-xs text-gray-500 underline">Clear conversation</button></div>` : ''}</section>
       <section class="space-y-3"><h3 class="font-semibold px-1">Saved plans</h3>${plans}</section>`;
@@ -348,6 +349,19 @@
       const r = await api('/api/nutrition/coach', { method: 'POST', body: { message: text } });
       S.limit = r.limit; S.err = '';
       S.coach.messages.push({ role: 'user', content: text });
+      startPoll('chat'); scrollChat();
+    } catch (e) { S.err = e.message; if (e.body && e.body.limit) S.limit = e.body.limit; render(); }
+  }
+  async function sendPhoto(file) {
+    if (!file || S.busy) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) { S.err = 'Pick a JPG, PNG or WebP photo of 5 MB or less.'; return render(); }
+    try {
+      const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => no(new Error('Could not read that photo.')); fr.readAsDataURL(file); });
+      const ta = document.getElementById('nut-input'); const text = ta ? ta.value.trim() : '';
+      const r = await api('/api/nutrition/coach', { method: 'POST', body: { message: text, image: { type: file.type, data: url.slice(url.indexOf(',') + 1) } } });
+      S.limit = r.limit; S.err = '';
+      S.coach.messages.push({ role: 'user', content: `[Photo of a nutrition label] ${text}`.trim() });
+      const now = document.getElementById('nut-input'); if (now) now.value = '';
       startPoll('chat'); scrollChat();
     } catch (e) { S.err = e.message; if (e.body && e.body.limit) S.limit = e.body.limit; render(); }
   }
@@ -900,6 +914,7 @@
   function setPath(obj, path, val) { const ks = path.split('.'); let o = obj; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = val; }
   function onInput(ev) {
     const t = ev.target; const d = t.dataset || {};
+    if (d.photo !== undefined) { if (ev.type === 'change') { const file = t.files[0]; t.value = ''; sendPhoto(file); } return; }
     if (d.w !== undefined && S.wiz) { const f = S.wiz.form; if (d.w.startsWith('goal.')) f.goals[d.w.slice(5)].target = t.value; else if (d.w === 'pace') f.pace = Number(t.value); else f[d.w] = t.value; return; }
     if (d.g !== undefined && S.gs) { S.gs[d.g] = t.value; if (d.g === 'type') render(); return; }
     if (d.ws !== undefined && S.ws) { S.ws[d.ws] = t.value; return; }
