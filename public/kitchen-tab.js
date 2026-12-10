@@ -57,7 +57,7 @@
         <div class="flex items-center justify-between gap-2"><span class="text-sm font-semibold ${d === v.today ? 'text-indigo-500' : ''}">${d === v.today ? 'Today' : dayName(d)}</span>
         <button class="text-xs text-indigo-500 font-semibold min-h-[36px] px-2" data-act="plan-open" data-date="${d}"><i class="fa-solid fa-plus"></i> Add</button></div>
         ${byDay(d).map((p) => `<div class="flex items-center justify-between gap-2 mt-1"><span class="text-sm min-w-0"><span class="text-xs uppercase text-gray-400 mr-1">${esc(p.meal)}</span>${p.cooked ? '<s class="text-gray-400">' + esc(p.title) + '</s> <i class="fa-solid fa-check text-emerald-500"></i>' : esc(p.title)}</span>
-          <span class="flex gap-1 shrink-0">${!p.cooked && p.recipeId ? `<button class="${btn} bg-emerald-600 text-white !min-h-[36px] !px-3" data-act="cook" data-id="${p.recipeId}" data-plan="${p.id}"><i class="fa-solid fa-fire-burner"></i> Cook</button>` : ''}<button class="min-h-[36px] px-2 text-gray-400" aria-label="Remove from plan" data-act="plan-del" data-id="${p.id}"><i class="fa-solid fa-xmark"></i></button></span></div>`).join('')}
+          <span class="flex gap-1 shrink-0">${!p.cooked && p.recipeId ? `<button class="${btn} bg-emerald-600 text-white !min-h-[36px] !px-3" data-act="cook" data-id="${p.recipeId}" data-plan="${p.id}"><i class="fa-solid fa-fire-burner"></i> Cook</button>` : ''}${(p.cooked || !p.recipeId) && p.date <= v.today && p.date >= addDays(v.today, -7) ? `<button class="${ghost} !min-h-[36px] !px-3" data-act="log" data-id="${p.id}" data-recipe="${p.recipeId || ''}">Log</button>` : ''}<button class="min-h-[36px] px-2 text-gray-400" aria-label="Remove from plan" data-act="plan-del" data-id="${p.id}"><i class="fa-solid fa-xmark"></i></button></span></div>`).join('')}
         ${S.planOpen === d ? planForm(d) : ''}</li>`).join('')}</ul></div>`);
     // shopping list
     out.push(`<div class="${card}"><h3 class="font-semibold mb-1"><i class="fa-solid fa-cart-shopping text-indigo-500"></i> Shopping list</h3><p class="text-xs text-gray-500 mb-2">For the next 7 days of planned meals, minus what you have, plus anything running low.</p>
@@ -196,7 +196,7 @@
       <p class="text-xs text-gray-500">Adds it to each person's own food log in Nutrition. You won't see their logs.${e.recipeServings ? ` The recipe serves ${e.recipeServings}.` : ''}</p>
       <div class="divide-y divide-black/5 dark:divide-white/10">${people}</div>${others}
       <div class="grid grid-cols-2 gap-2"><select data-eat-meal="1" class="${input}" aria-label="Meal">${MEALS.map(([k, nm]) => `<option value="${k}" ${k === e.meal ? 'selected' : ''}>${nm}</option>`).join('')}</select><input type="date" data-eat-date="1" value="${esc(e.date)}" min="${esc(addDays(e.today, -7))}" max="${esc(e.today)}" class="${input}" aria-label="Day"></div>
-      <div><div class="text-xs text-gray-500 mb-1">Per serving${e.hadPer ? ' (saved on the recipe)' : ' (type once; it is saved on the recipe)'}</div>
+      <div><div class="text-xs text-gray-500 mb-1">Per serving${e.hadPer ? ' (saved on the recipe)' : e.recipeId ? ' (type once; it is saved on the recipe)' : ' (type the calories)'}</div>
         <div class="grid grid-cols-4 gap-2">${PER.map(([k, nm, u]) => `<label class="text-[11px] text-gray-500">${nm} ${u}<input type="number" inputmode="decimal" step="any" min="0" value="${e.per[k] == null ? '' : esc(e.per[k])}" data-eat-per="${k}" class="${input} !px-2 mt-0.5"></label>`).join('')}</div></div>
       <label class="flex items-center gap-2 text-sm min-h-[40px]"><input type="checkbox" data-eat-default="1" ${e.saveDefault ? 'checked' : ''} class="w-5 h-5"> Make these my usual eaters for ${esc(e.meal)}</label>
       <div class="flex gap-2"><button class="${ghost} flex-1" data-act="eat-close">Skip</button><button class="${primary} flex-1" data-act="eat-go" ${n ? '' : 'disabled style="opacity:.5"'}>${n ? `Log for ${n}` : 'Pick who ate'}</button></div></div></div>`;
@@ -212,7 +212,7 @@
       const q = planId ? `planId=${encodeURIComponent(planId)}` : `recipeId=${encodeURIComponent(recipe.id)}`;
       const r = await api(`/eaters?${q}`);
       if (!r.available) return;
-      const e = { recipeId: recipe.id, planId, dish: r.dish || recipe.name, people: r.people, defaults: r.defaults || {}, meal: r.meal, date: r.date, today: r.today, recipeServings: r.servings,
+      const e = { recipeId: recipe ? recipe.id : undefined, planId, dish: r.dish || (recipe && recipe.name),people: r.people, defaults: r.defaults || {}, meal: r.meal, date: r.date, today: r.today, recipeServings: r.servings,
         per: Object.assign({}, r.per || {}), hadPer: !!r.per, servings: {}, saveDefault: false };
       eatTicks(e); S.eat = e; render();
     } catch (err) { flash(err.message, true); }
@@ -298,6 +298,7 @@
     else if (a === 'ask' || a === 'chip') { const q = t.dataset.q; if (q.endsWith(': ')) { S.tab = 'assistant'; render(); loadChat(); const ta = document.getElementById('kit-input'); if (ta) { ta.value = q; ta.focus(); } } else { loadChat().then(() => send(q)); } }
     else if (a === 'chat-clear') run(api('/assistant', { method: 'DELETE' })).then(() => { S.chat = []; render(); });
     else if (a === 'cook') openCook(id, t.dataset.plan || null);
+    else if (a === 'log') openEat(S.v.recipes.find((r) => r.id === t.dataset.recipe), id);   // no recipe for a plain meal like "Takeout"
     else if (a === 'kw') run(api(`/keywords/suggestions/${id}`, { method: 'POST', body: { action: t.dataset.do } }), t.dataset.do === 'add' ? 'Keyword added.' : 'Skipped.');
     else if (a === 'cook-close' || a === 'cook-close-bg') { S.cook = null; render(); }
     else if (a === 'res-bought') { const m = askList()[Number(t.dataset.i)]; S.cook.resolve[m.ingredient] = { bought: m.short != null ? m.short : (m.qty || 1), unit: m.unit || '' }; render(); }

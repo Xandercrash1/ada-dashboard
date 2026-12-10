@@ -308,6 +308,19 @@ test('who ate: one confirm logs everyone chosen; a non-opted-in person is refuse
     assert.strictEqual((await call('POST', '/eaten', { recipeId: r.id, date: '2026-11-25', eaters: [{ username: 'alex' }] })).status, 400);
   } finally { s.close(); }
 });
+test('who ate: a planned meal with no recipe logs under its title with typed calories', async () => {
+  const { s, call, n } = eatServer();
+  try {
+    const p = (await call('POST', '/plan', { date: '2026-11-23', meal: 'dinner', title: 'Takeout' })).body.state.plan[0];
+    const e = (await call('GET', `/eaters?planId=${p.id}`)).body;
+    assert.deepStrictEqual([e.dish, e.per, e.date, e.meal], ['Takeout', null, '2026-11-23', 'dinner']);
+    const body = { planId: p.id, date: e.date, meal: e.meal, eaters: [{ username: 'alex' }] };
+    assert.strictEqual((await call('POST', '/eaten', body)).status, 400);
+    const out = await call('POST', '/eaten', { ...body, per: { calories: 700 } });
+    assert.strictEqual(out.status, 200);
+    assert.deepStrictEqual(n.load('alex').entries.map((x) => [x.name, x.meal, x.date, x.per.calories]), [['Takeout', 'dinner', '2026-11-23', 700]]);
+  } finally { s.close(); }
+});
 test('who ate: self is always allowed, also for accounts outside the shared kitchen', async () => {
   const { s, call, n } = eatServer();
   try {
