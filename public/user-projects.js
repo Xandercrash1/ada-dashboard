@@ -176,7 +176,7 @@
   async function flush(state) {
     clearTimeout(state.saveTimer);
     const fields = state.dirty;
-    if (!fields) return;
+    if (!fields) return state.flushing;   // nothing new to send, but wait for a save already on its way
     state.dirty = null;
     // One save at a time, so the ids the server hands back are in place before the next one is sent.
     const run = async () => {
@@ -195,10 +195,18 @@
           if (state.buyRefresh) state.buyRefresh();
         }
         setSaved(state, 'Saved');
-      } catch (e) { state.dirty = Object.assign(fields, state.dirty || {}); setSaved(state, `Not saved: ${e.message}`, true); }
+      } catch (e) {
+        const newer = state.dirty || {};   // keys set again since are newer; only restore the rest
+        state.dirty = Object.assign({}, fields, newer);
+        setSaved(state, `Not saved: ${e.message}`, true); }
     };
     state.flushing = (state.flushing || Promise.resolve()).then(run);
     return state.flushing;
+  }
+  // Text pasted from elsewhere comes in as plain text, so a page keeps one look.
+  function plainPaste(e) {
+    e.preventDefault();
+    document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
   }
   function editable(tag, cls, value, hint, onChange, canEdit, id) {
     const e = el(tag, { class: `${cls} empty:before:content-[attr(data-hint)] empty:before:text-gray-400 outline-none rounded hover:outline-1 focus:ring-2 focus:ring-indigo-500 break-words`, textContent: value, data: { hint } });
