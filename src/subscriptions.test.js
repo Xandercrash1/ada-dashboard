@@ -409,7 +409,7 @@ check('patch validate: price null ok, notes 500 ok', [subs.validatePatch({ price
       [mkTask('t1', 'Switch x to the subscription card', '2027-02-02', '2026-11-24T15:00:00.000Z'), mkTask('t2', 'Switch y to the subscription card', '2026-12-09', '2026-11-24T15:00:00.000Z')]);
     try { fs.unlinkSync(subs.SETTINGS_FILE); } catch (e) { /* none */ }
     res = subs.saveSettings({ cardArrival: '2020-01-01' });
-    check('arrival change: hand-set date left alone; auto date moves but not before today', [res.body.movedTasks, dueOf('t1'), dueOf('t2')], [1, '2027-02-02', later('2020-01-02')]);
+    check('arrival change: hand-set date left alone; auto date moves but not before today', [res.body.movedTasks, dueOf('t1'), dueOf('t2')], [later('2020-01-02') === '2026-12-09' ? 0 : 1, '2027-02-02', later('2020-01-02')]);   // on 2026-12-09 itself the auto date is already today, so nothing moves
     // fix 8: tasks are written before the settings, so a failed task write leaves the date unchanged
     {
       const realWrite = todoStore.writeTasks;
