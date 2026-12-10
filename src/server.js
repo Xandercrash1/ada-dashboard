@@ -5191,7 +5191,7 @@ app.patch('/api/agenda/events/:id', (req, res) => {
   if (!ev || !sharing.canSee(req.user, ev)) return res.status(404).json({ error: 'No such event.' });
   if (!sharing.canShare(req.user, ev)) return res.status(403).json({ error: 'Only the person who made this can change it.' });
   const body = req.body || {};
-  if (body.title !== undefined || body.startsAt !== undefined) { const f = cleanEventBody({ ...ev, ...body }, res); if (!f) return; Object.assign(ev, f); if (f.location === undefined) delete ev.location; }
+  if (body.title !== undefined || body.startsAt !== undefined) { const f = cleanEventBody({ ...ev, ...body }, res); if (!f) return; Object.assign(ev, f); if (f.location === undefined) delete ev.location; if (!f.endsAt) delete ev.endsAt; }
   const refused = sharing.change(req.user, ev, body.sharedWith, taskPeople());
   if (refused) return res.status(refused.status).json({ error: refused.error });
   writeFileAtomic(path.join(DATA_DIR, 'calendar.json'), JSON.stringify(all, null, 2));

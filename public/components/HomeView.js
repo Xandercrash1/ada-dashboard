@@ -34,6 +34,12 @@ ada-home .h-event { display: flex; gap: 12px; align-items: baseline; min-height:
 ada-home .h-event time { flex: none; width: 4.5rem; color: var(--h-muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 ada-home .h-event .h-who { flex: none; margin-left: auto; color: var(--h-muted); font-size: .75rem; }
 ada-home .h-event span { min-width: 0; overflow-wrap: anywhere; }
+ada-home .h-event { flex-wrap: wrap; }
+ada-home .h-event .h-edit { display: flex; gap: 8px; margin-left: auto; }
+ada-home .h-form { display: grid; gap: 12px; }
+ada-home .h-form label.h-field { display: grid; gap: 4px; font-size: .875rem; }
+ada-home .h-form .h-field input { box-sizing: border-box; width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid var(--h-line); border-radius: 8px; background: var(--h-surface); color: inherit; }
+ada-home .h-form .h-times { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 ada-home .h-link { justify-self: start; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--h-link); font-weight: 600; text-decoration: underline; cursor: pointer; }
 ada-home .h-notice-title { margin: 0; font-weight: 600; }
 ada-home .h-notice { margin: 0; overflow-wrap: anywhere; }
@@ -112,6 +118,21 @@ class HomeView extends HTMLElement {
           <ul class="h-rows" data-r="tasks"></ul>
           <button type="button" class="h-link" data-r="all" hidden></button>
           <ul class="h-rows" data-r="events" hidden></ul>
+          <button type="button" class="h-link" data-r="eadd" hidden>Add event</button>
+          <button type="button" class="h-link" data-r="emore">Show upcoming events</button>
+          <dialog data-r="edlg" aria-labelledby="h-ev">
+            <h3 id="h-ev" data-r="etitle"></h3>
+            <form class="h-form" data-r="eform">
+              <label class="h-field">Title<input name="title" maxlength="200" required></label>
+              <label class="h-field">Date<input name="date" type="date" required></label>
+              <label><input name="allDay" type="checkbox"> All day</label>
+              <div class="h-times" data-r="etimes"><label class="h-field">Starts<input name="start" type="time" required></label><label class="h-field">Ends<input name="end" type="time"></label></div>
+              <label class="h-field">Location<input name="location" maxlength="200"></label>
+              <div>Share with<div class="flex flex-wrap gap-1.5" data-r="eshare"></div></div>
+              <p class="h-note" role="alert" data-r="eerr" hidden></p>
+              <div class="h-actions"><button type="button" data-r="eno">Cancel</button><button type="submit" class="go" data-r="esave">Save</button></div>
+            </form>
+          </dialog>
         </section>
         <section aria-labelledby="h-house" data-r="house" hidden><h2 id="h-house">House</h2>
           <p class="h-notice-title" data-r="ntitle" hidden></p>
@@ -139,7 +160,16 @@ class HomeView extends HTMLElement {
     this.r.nedit.onclick = () => window.openAnnouncementModal();
     this.r.retry.onclick = () => this.loadTasks();
     this.r.all.onclick = () => window.switchTab('todo');
-    this.r.kopen.onclick = () => window.switchTab('kitchen');
+    this.r.eadd.onclick = () => this.openEvent();
+    this.r.eno.onclick = () => this.r.edlg.close();
+    this.r.eform.elements.allDay.onchange = () => this.drawTimes();
+    this.r.eform.onsubmit = e => { e.preventDefault(); this.saveEvent(); };
+    this.r.emore.onclick = () => {
+      this.upcoming = !this.upcoming;
+      this.r.emore.textContent = this.upcoming ? 'Show today only' : 'Show upcoming events';
+      this.loadEvents();
+    };
+    this.r.kopen.onclick =() => window.switchTab('kitchen');
     this.r.mopen.onclick = () => window.switchTab('kitchen');
     this.r.pick.onclick = () => this.r.ask.showModal();
     this.r.ano.onclick = () => this.r.ask.close();
@@ -164,6 +194,7 @@ class HomeView extends HTMLElement {
       this.r.pick.setAttribute('aria-label', 'House photos');
       this.r.empty.textContent = 'No photos yet';
     }
+    this.r.eadd.hidden = this.me.role === 'guest' || !this.me.username;
     this.drawHeader();
     this.loadWeather();
     this.loadTasks();
@@ -340,7 +371,9 @@ class HomeView extends HTMLElement {
     const late = open.filter(t => t.late).length;
     const parts = [open.length ? plural(open.length, 'task') : 'Nothing due today'];
     if (late) parts.push(`${late} overdue`);
-    if (this.events.length) parts.push(plural(this.events.length, 'event'));
+    const day = d => new Date(d).toLocaleDateString('en-CA', { timeZone: TZ });
+    const today = this.events.filter(ev => day(ev.startsAt) <= day(Date.now())).length;   // the list may also show later days
+    if (today) parts.push(plural(today, 'event'));
     this.r.sum.textContent = parts.join(' · ');
   }
 
@@ -368,19 +401,85 @@ class HomeView extends HTMLElement {
 
   async loadEvents() {
     try {
-      const a = await getJson('/api/agenda?days=1');
+      const a = await getJson(`/api/agenda?days=${this.upcoming ? 31 : 1}`);
       this.events = a.events || [];
     } catch (e) { this.events = []; }
     this.r.events.hidden = !this.events.length;
     this.r.events.replaceChildren(...this.events.map(ev => {
       const li = el('li', 'h-event');
       const at = ev.allDay ? 'All day' : new Date(ev.startsAt).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
-      li.append(el('time', '', at), el('span', '', ev.title));
+      const date = d => new Date(d).toLocaleDateString('en-US', { timeZone: TZ, month: 'short', day: 'numeric' });
+      const later = this.upcoming && date(ev.startsAt) !== date(Date.now());
+      li.append(el('time', '', later ? `${date(ev.startsAt)} ${at}` : at), el('span', '', ev.title));
       // Whose event it is: shown when it isn't the viewer's own (an admin sees everyone's).
       if (ev.owner && this.me && ev.owner !== this.me.username && ev.person) li.append(el('small', 'h-who', ev.person));
+      // Only dashboard events can be changed, by their owner or an admin (the server checks again).
+      if (ev.source === 'local' && ev.id && this.me.role !== 'guest' && (this.isAdmin || ev.owner === this.me.username)) {
+        const acts = el('div', 'h-edit'), edit = el('button', 'h-link', 'Edit'), del = el('button', 'h-link', 'Delete');
+        edit.type = del.type = 'button';
+        edit.setAttribute('aria-label', `Edit ${ev.title}`);
+        del.setAttribute('aria-label', `Delete ${ev.title}`);
+        edit.onclick = () => this.openEvent(ev);
+        del.onclick = () => this.deleteEvent(ev);
+        acts.append(edit, del);
+        li.append(acts);
+      }
       return li;
     }));
     if (this.tasks) this.drawSummary();
+  }
+
+  drawTimes() {
+    const f = this.r.eform.elements;
+    this.r.etimes.hidden = f.allDay.checked;
+    f.start.disabled = f.end.disabled = f.allDay.checked;   // a hidden required field would block saving
+  }
+
+  async openEvent(ev) {
+    const f = this.r.eform.elements;
+    const v = ev ? window.adaEventForm.fields(ev)
+      : { title: '', date: new Date().toLocaleDateString('en-CA', { timeZone: TZ }), start: '', end: '', allDay: false, location: '' };
+    this.editing = ev ? { ev, spanDays: v.spanDays } : null;
+    for (const k of ['title', 'date', 'start', 'end', 'location']) f[k].value = v[k];
+    f.allDay.checked = v.allDay;
+    this.drawTimes();
+    this.r.etitle.textContent = ev ? 'Edit event' : 'Add event';
+    this.r.eerr.hidden = true;
+    this.r.esave.disabled = false;
+    this.r.eshare.innerHTML = await window.sharePickerHtml(ev || { owner: this.me.username, sharedWith: [] }, false);
+    this.r.edlg.showModal();
+  }
+
+  async saveEvent() {
+    const f = this.r.eform.elements, old = this.editing;
+    const body = window.adaEventForm.body({
+      title: f.title.value, date: f.date.value, start: f.start.value, end: f.end.value, allDay: f.allDay.checked, location: f.location.value,
+      sharedWith: [...this.r.eshare.querySelectorAll('input:checked')].map(x => x.value),
+      spanDays: old && old.ev.allDay === f.allDay.checked ? old.spanDays : 0
+    });
+    this.r.esave.disabled = true;
+    let error = 'That didn’t save. Try again.';
+    try {
+      const res = await fetch(old ? `/api/agenda/events/${encodeURIComponent(old.ev.id)}` : '/api/agenda/events',
+        { method: old ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (res.ok) error = '';
+      else error = (await res.json()).error || error;
+    } catch (e) { /* shown below */ }
+    this.r.esave.disabled = false;
+    this.r.eerr.textContent = error;
+    this.r.eerr.hidden = !error;
+    if (error) return;
+    this.r.edlg.close();
+    if (window.showToast) window.showToast(`Saved “${body.title}” for ${new Date(body.startsAt).toLocaleDateString('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' })}`, 'success');
+    this.loadEvents();
+  }
+
+  async deleteEvent(ev) {
+    if (!await window.adaConfirm({ title: 'Delete event', message: `Delete “${ev.title}”? This can't be undone.`, confirmLabel: 'Delete', danger: true })) return;
+    let ok = false;
+    try { ok = (await fetch(`/api/agenda/events/${encodeURIComponent(ev.id)}`, { method: 'DELETE' })).ok; } catch (e) { /* below */ }
+    if (!ok && window.showToast) window.showToast('That didn’t delete. Try again.', 'error');
+    this.loadEvents();
   }
 
   async loadHouse() {

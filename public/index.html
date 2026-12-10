@@ -92,6 +92,7 @@
   <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
   <script src="/vendor/marked/marked.min.js"></script>
   <script src="/safe-md.js"></script><!-- safeMd(): Markdown that cannot run script (2026-11-25) -->
+  <script src="/event-form.js"></script><!-- Home "Add event" form -> request body -->
   <script src="projects-tab.js" defer></script><!-- One Ada: Projects tab -->
   <script src="nutrition-tab.js" defer></script><!-- Nutrition tab (admin + 303) -->
   <script src="kitchen-tab.js" defer></script><!-- Kitchen tab (prototype, 2026-11-24) -->
@@ -5935,6 +5936,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       });
     }
     window.openShareDialog = openShareDialog;
+    window.sharePickerHtml = sharePickerHtml;
     window.sharedChips = sharedChips;
     window.ownerLabel = ownerLabel;
     window.shareSummary = shareSummary;
