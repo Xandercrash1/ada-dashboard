@@ -178,14 +178,22 @@ class HomeView extends HTMLElement {
     this.r.file.onchange = () => this.upload([...this.r.file.files]);
     this.r.pick.addEventListener('wheel', e => this.wheelPhoto(e), { passive: false });
     this.startPhotoTimer();
+    // A phone or tablet left open comes back without a tab switch. closest(): other tabs hide a parent, not this element.
+    this.onVisible = () => { if (document.visibilityState === 'visible' && !this.closest('.hidden')) this.show(); };
+    document.addEventListener('visibilitychange', this.onVisible);
   }
 
-  disconnectedCallback() { clearInterval(this.photoTimer); }
+  disconnectedCallback() {
+    clearInterval(this.photoTimer);
+    document.removeEventListener('visibilitychange', this.onVisible);
+  }
 
-  // Called each time Home is drawn. Skips the network if it just loaded.
+  // Called each time Home is drawn or comes back to the foreground. Skips the network if it just loaded,
+  // unless the Eastern day has changed since.
   async show() {
-    if (Date.now() - this.loadedAt < STALE_MS) return;
-    this.loadedAt = Date.now();
+    const now = Date.now(), day = t => new Date(t).toLocaleDateString('en-CA', { timeZone: TZ });
+    if (now - this.loadedAt < STALE_MS && day(now) === day(this.loadedAt)) return;
+    this.loadedAt = now;
     this.me = (window.ME || await window.__meReady) || { username: '', role: 'guest' };
     this.isAdmin = this.me.role === 'admin';
     // Guests (Alex, 2026-11-09): no photo adding, and only the pages and tasks shared with them, read-only.
