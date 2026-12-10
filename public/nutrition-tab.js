@@ -319,6 +319,12 @@
   }
 
   // ------------------------------------------------------------ Coach
+  // Where a restaurant's figures came from (a web search): name and link, escaped, http(s) links only.
+  function sourceHtml(m) {
+    const so = m && m.source;
+    if (!so || typeof so.url !== 'string' || !/^https?:\/\//i.test(so.url)) return '';
+    return `<div class="text-xs text-gray-500 dark:text-gray-400 mt-2">Source (web search): <a href="${esc(so.url)}" target="_blank" rel="noopener noreferrer" class="underline text-indigo-600 dark:text-indigo-400">${esc(so.name || so.url)}</a></div>`;
+  }
   function renderCoach() {
     const c = S.coach;
     if (!c) return '<div class="text-sm text-gray-500 p-4"><i class="fa-solid fa-spinner fa-spin"></i> Loading…</div>';
@@ -327,7 +333,7 @@
     const out = lim && !lim.unlimited && lim.left <= 0;
     const msgs = c.messages.map((m, i) => m.role === 'user'
       ? `<div class="flex justify-end"><div class="max-w-[88%] rounded-2xl rounded-br-md bg-indigo-600 text-white px-3.5 py-2.5 text-[15px] whitespace-pre-wrap break-words">${esc(m.content)}</div></div>`
-      : `<div class="flex justify-start"><div class="max-w-[94%] rounded-2xl rounded-bl-md bg-black/5 dark:bg-white/10 px-3.5 py-2.5 text-[15px] break-words"><div class="${prose}">${md(m.content)}</div>${logCardsHtml(m)}<div class="flex flex-wrap gap-2 mt-2 pt-2 border-t border-black/10 dark:border-white/10"><button data-act="saveplan" data-i="${i}" data-type="diet" class="text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-white/20 min-h-[36px]"><i class="fa-solid fa-bookmark"></i> Save as diet plan</button><button data-act="saveplan" data-i="${i}" data-type="workout" class="text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-white/20 min-h-[36px]"><i class="fa-solid fa-dumbbell"></i> Save as workout plan</button></div></div></div>`).join('');
+      : `<div class="flex justify-start"><div class="max-w-[94%] rounded-2xl rounded-bl-md bg-black/5 dark:bg-white/10 px-3.5 py-2.5 text-[15px] break-words"><div class="${prose}">${md(m.content)}</div>${sourceHtml(m)}${logCardsHtml(m)}<div class="flex flex-wrap gap-2 mt-2 pt-2 border-t border-black/10 dark:border-white/10"><button data-act="saveplan" data-i="${i}" data-type="diet" class="text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-white/20 min-h-[36px]"><i class="fa-solid fa-bookmark"></i> Save as diet plan</button><button data-act="saveplan" data-i="${i}" data-type="workout" class="text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-white/20 min-h-[36px]"><i class="fa-solid fa-dumbbell"></i> Save as workout plan</button></div></div></div>`).join('');
     const chips = ['Make me a 7-day meal plan for my targets', 'Make me a 4-week workout plan', 'How was my eating this week?', 'What should I eat for dinner tonight?'];
     const plans = S.plans.length ? S.plans.map((p) => `<div class="${card} overflow-hidden"><button data-act="toggle-plan" data-id="${esc(p.id)}" class="w-full text-left px-4 py-3 flex items-center justify-between gap-3 min-h-[52px]"><span class="min-w-0"><span class="block font-medium truncate"><i class="fa-solid ${p.type === 'diet' ? 'fa-bowl-food' : 'fa-dumbbell'} text-indigo-500 mr-2"></i>${esc(p.title)}</span><span class="block text-xs text-gray-500 dark:text-gray-400">${p.type === 'diet' ? 'Diet plan' : 'Workout plan'} · ${esc(new Date(p.at).toLocaleDateString([], { month: 'short', day: 'numeric' }))}</span></span><i class="fa-solid fa-chevron-${S.openPlan === p.id ? 'up' : 'down'} text-gray-400"></i></button>${S.openPlan === p.id ? `<div class="px-4 pb-4 border-t border-gray-200 dark:border-white/10"><div class="${prose} pt-2">${md(p.content)}</div><button data-act="del-plan" data-id="${esc(p.id)}" class="${ghost} !text-rose-500 mt-3">Delete plan</button></div>` : ''}</div>`).join('') : '<p class="text-sm text-gray-500 dark:text-gray-400">No saved plans yet. Ask the Coach for one, then tap Save under its answer.</p>';
     return `<section class="${card} p-3 sm:p-4 space-y-3">
