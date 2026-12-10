@@ -42,6 +42,7 @@
         <fieldset class="grid gap-2"><legend class="${note} mb-2">Start with</legend>
           <label class="flex gap-3 p-3 rounded-lg border border-gray-300 dark:border-dark-border cursor-pointer"><input type="radio" name="up-kind" id="up-kind-splash" value="splash" checked class="mt-1"><span><span class="block font-medium">Splash page</span><span class="${note}">A website built from your description, with its own tabs and design.</span></span></label>
           <label class="flex gap-3 p-3 rounded-lg border border-gray-300 dark:border-dark-border cursor-pointer"><input type="radio" name="up-kind" id="up-kind-doc" value="doc" class="mt-1"><span><span class="block font-medium">Document</span><span class="${note}">One page you can start writing in.</span></span></label>
+          <label class="flex gap-3 p-3 rounded-lg border border-gray-300 dark:border-dark-border cursor-pointer"><input type="radio" name="up-kind" id="up-kind-buy" value="buy" class="mt-1"><span><span class="block font-medium">Buying plan</span><span class="${note}">Research a purchase: a checklist, your goals, and parts with options and prices.</span></span></label>
         </fieldset>
         <div id="up-splash-fields" class="grid gap-4">
           <div class="grid gap-1"><label for="up-about" class="${note}">What should it do? The more detail, the better. Needed only if Ada builds it.</label><textarea id="up-about" class="${input}" rows="4" maxlength="4000" placeholder="Example: A site for our backyard garden. What to plant when, whose turn it is to water (Sam on weekends, Jo the rest), and a harvest log."></textarea></div>
@@ -59,13 +60,15 @@
     document.body.append(dialog);
     const q = (s) => dialog.querySelector(s);
     const sync = () => {
-      const doc = q('#up-kind-doc').checked;
+      const buy = q('#up-kind-buy').checked;
+      const doc = q('#up-kind-doc').checked || buy;
       q('#up-splash-fields').hidden = doc;
       q('#up-blank').hidden = doc;
-      q('#up-create').textContent = doc ? 'Create document' : 'Build it for me';
+      q('#up-create').textContent = buy ? 'Create buying plan' : doc ? 'Create document' : 'Build it for me';
     };
     q('#up-kind-splash').onchange = sync;
     q('#up-kind-doc').onchange = sync;
+    q('#up-kind-buy').onchange = sync;
     q('#up-cancel').onclick = () => dialog.close();
     q('#up-blank').onclick = () => createFromDialog(false);
     q('#up-form').addEventListener('submit', (e) => { e.preventDefault(); createFromDialog(true); });
@@ -85,7 +88,7 @@
     const q = (s) => dialog.querySelector(s);
     const say = (m) => { q('#up-error').textContent = m; q('#up-error').hidden = false; };
     const name = q('#up-name').value.trim();
-    const kind = q('#up-kind-doc').checked ? 'doc' : 'splash';
+    const kind = q('#up-kind-buy').checked ? 'buy' : q('#up-kind-doc').checked ? 'doc' : 'splash';
     const about = q('#up-about').value.trim();
     if (!name) { say('Give the project a name.'); q('#up-name').focus(); return; }
     if (kind === 'splash' && wantDraft && !about) { say('Tell Ada what it should do, or choose Start blank.'); q('#up-about').focus(); return; }
@@ -116,7 +119,7 @@
     try { all = await api('/api/user-projects'); }
     catch (e) { body.replaceChildren(el('p', { class: 'text-sm text-rose-500' }, e.message)); return; }
     const row = (p) => {
-      const kind = p.kind === 'splash' ? 'Splash page' : 'Document';
+      const kind = p.kind === 'splash' ? 'Splash page' : p.kind === 'buy' ? 'Buying plan' : 'Document';
       const summary = window.shareSummary ? window.shareSummary(p) : '';
       const who = p.mine ? (p.share ? `Shared with ${summary}` : 'Only you') : `Made by ${window.ownerLabel ? window.ownerLabel(p) : p.owner}`;
       return el('a', { href: `#projects/mine/${encodeURIComponent(p.id)}`, class: 'block px-4 py-3 border-b border-gray-100 dark:border-dark-border last:border-0 hover:bg-gray-50 dark:hover:bg-white/5' },
@@ -258,7 +261,7 @@
     } else {
       if (state.flash) parts.push(el('p', { class: 'text-sm text-rose-500', role: 'alert' }, state.flash));
       if (p.kind === 'splash' && (p.hasSite || p.drafts)) { if (p.mine && p.drafts) state.editing = true; parts.push(...siteParts(page, state)); }
-      else parts.push(el('div', { class: 'grid gap-5 max-w-3xl' }, ...(p.kind === 'splash' ? splashParts(page, state) : docParts(state))));
+      else parts.push(el('div', { class: 'grid gap-5 max-w-3xl' }, ...(p.kind === 'splash' ? splashParts(page, state) : p.kind === 'buy' ? buyParts(page, state) : docParts(state))));
     }
     parts.push(shareBar(page, state));
     page.replaceChildren(...parts);
@@ -455,6 +458,75 @@
         el('div', { class: 'grid gap-1 flex-1 min-w-[10rem]' }, el('label', { htmlFor: 'up-link-label', class: note }, 'Button text'), label),
         el('div', { class: 'grid gap-1 flex-1 min-w-[10rem]' }, el('label', { htmlFor: 'up-link-url', class: note }, 'Web address'), url),
         addLink)));
+    return out;
+  }
+
+  // Buying plan. Everything typed is set through textContent/value (never innerHTML), so it can't run as markup.
+  const BUY_STEPS = [
+    ['Questions first', 'What it is for and what it must do.'],
+    ['Budget', 'The figure stays on the Money page. Nothing about it goes here.'],
+    ['Privacy', 'Data collection, accounts, cloud lock-in.'],
+    ['Deals', 'Sales, bundles, refurbished, timing.'],
+    ['Comparison', 'The parts and options below.'],
+    ['Decision', 'The pick, and the reason.'],
+  ];
+  const money = (n) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  function buyParts(page, state) {
+    const p = state.p;
+    const b = p.buy = p.buy || { checklist: [], goals: '', parts: [] };
+    const mine = p.mine;
+    const save = () => saveSoon(state, { buy: b });
+    const field = (cls, props, onInput) => { const e = el('input', { class: `${input} ${cls}`, autocomplete: 'off', disabled: !mine, ...props }); if (mine) e.addEventListener('input', () => onInput(e)); return e; };
+    const total = el('span', { id: 'buy-total', class: 'font-semibold' });
+    const sum = () => { total.textContent = money(b.parts.reduce((t, x) => { const o = x.options[x.pick]; return t + (o && typeof o.price === 'number' ? o.price : 0); }, 0)); };
+    const out = [editable('h2', 'text-3xl font-bold text-gray-900 dark:text-white', p.name, 'Plan name', (v) => { if (v.trim()) saveSoon(state, { name: v }); }, mine, 'up-title')];
+    // 1. checklist
+    const list = el('div', { id: 'buy-checklist', class: 'grid gap-2' });
+    BUY_STEPS.forEach(([title, hint], i) => {
+      const s = b.checklist[i] = b.checklist[i] || { done: false, note: '' };
+      const box = el('input', { type: 'checkbox', checked: !!s.done, disabled: !mine, class: 'mt-1 h-5 w-5', id: `buy-step-${i}` });
+      box.onchange = () => { s.done = box.checked; save(); };
+      const noteIn = field('mt-1', { value: s.note, maxLength: 300, placeholder: hint, ariaLabel: `${title} note` }, (e) => { s.note = e.value; save(); });
+      list.append(el('div', { class: 'flex gap-3 items-start' }, box, el('div', { class: 'flex-1 min-w-0' }, el('label', { htmlFor: `buy-step-${i}`, class: 'font-medium' }, `${i + 1}. ${title}`), noteIn)));
+    });
+    out.push(el('section', { class: 'grid gap-2' }, el('h3', { class: 'text-lg font-semibold' }, 'Process checklist'), list));
+    // 2. goals
+    const goals = el('textarea', { id: 'buy-goals', class: input, rows: 5, maxLength: 4000, disabled: !mine, value: b.goals, placeholder: 'What it is for, must-haves, nice-to-haves.' });
+    if (mine) goals.addEventListener('input', () => { b.goals = goals.value; save(); });
+    out.push(el('section', { class: 'grid gap-2' }, el('h3', { class: 'text-lg font-semibold' }, 'Goals & requirements'), goals));
+    // 3. parts
+    const partsHost = el('div', { class: 'grid gap-4' });
+    const drawParts = () => {
+      partsHost.replaceChildren(...b.parts.map((part, pi) => {
+        const nm = field('font-medium', { value: part.name, maxLength: 200, placeholder: 'Part (for example Graphics card)', ariaLabel: 'Part name' }, (e) => { part.name = e.value; save(); });
+        const opts = part.options.map((o, oi) => {
+          const chosen = part.pick === oi;
+          const pickBox = el('input', { type: 'radio', name: `buy-pick-${pi}`, checked: chosen, disabled: !mine, ariaLabel: 'This is the pick', class: 'h-5 w-5' });
+          pickBox.onchange = () => { part.pick = oi; o.status = 'chosen'; part.options.forEach((x, k) => { if (k !== oi && x.status === 'chosen') x.status = 'considering'; }); save(); drawParts(); };
+          const f = (key, props, cls) => field(cls || '', { value: o[key] == null ? '' : o[key], ...props }, (e) => { o[key] = e.value; save(); });
+          const price = field('', { type: 'number', min: 0, step: '0.01', value: o.price == null ? '' : o.price, placeholder: 'Price', ariaLabel: 'Price' }, (e) => { o.price = e.value === '' ? null : Number(e.value); save(); sum(); });
+          const link = o.url && /^https?:\/\/\S+$/i.test(o.url) ? el('a', { href: o.url, target: '_blank', rel: 'noopener noreferrer', class: 'text-sm text-indigo-500 hover:underline break-all' }, 'Open link') : null;
+          const status = el('span', { class: `text-xs px-2 py-0.5 rounded-full ${chosen ? 'bg-emerald-600 text-white' : 'bg-gray-200 dark:bg-white/10'}` }, chosen ? 'chosen' : 'considering');
+          const rm = el('button', { type: 'button', class: 'text-sm text-rose-500 hover:underline min-h-10', hidden: !mine }, 'Remove');
+          rm.onclick = () => { part.options.splice(oi, 1); part.pick = part.pick === oi ? -1 : part.pick > oi ? part.pick - 1 : part.pick; save(); drawParts(); };
+          return el('div', { class: `grid gap-2 p-3 rounded-lg border ${chosen ? 'border-emerald-500' : 'border-gray-200 dark:border-dark-border'}` },
+            el('div', { class: 'flex items-center gap-2' }, pickBox, f('name', { maxLength: 200, placeholder: 'Option name', ariaLabel: 'Option name' }, 'flex-1 min-w-0'), status),
+            el('div', { class: 'grid gap-2 sm:grid-cols-3' }, f('url', { maxLength: 2000, placeholder: 'https://link', ariaLabel: 'Link', type: 'url' }), price, f('date', { type: 'date', ariaLabel: 'Date checked' })),
+            f('notes', { maxLength: 1000, placeholder: 'Notes', ariaLabel: 'Notes' }),
+            el('div', { class: 'flex items-center gap-4' }, link, rm));
+        });
+        const addOpt = el('button', { type: 'button', class: quiet, hidden: !mine || part.options.length >= 20 }, 'Add option');
+        addOpt.onclick = () => { part.options.push({ name: '', url: '', price: null, date: '', notes: '', status: 'considering' }); save(); drawParts(); };
+        const rmPart = el('button', { type: 'button', class: 'text-sm text-rose-500 hover:underline min-h-10', hidden: !mine }, 'Remove part');
+        rmPart.onclick = () => { b.parts.splice(pi, 1); save(); drawParts(); sum(); };
+        return el('div', { class: `${card} p-3 grid gap-3` }, nm, ...opts, el('div', { class: 'flex items-center justify-between' }, addOpt, rmPart));
+      }));
+      sum();
+    };
+    drawParts();
+    const addPart = el('button', { type: 'button', id: 'buy-add-part', class: primary, hidden: !mine || b.parts.length >= 50 }, 'Add part');
+    addPart.onclick = () => { b.parts.push({ name: '', options: [], pick: -1 }); save(); drawParts(); addPart.hidden = b.parts.length >= 50; };
+    out.push(el('section', { class: 'grid gap-3' }, el('h3', { class: 'text-lg font-semibold' }, 'Parts'), partsHost, el('div', { class: 'flex items-center justify-between gap-3' }, addPart, el('div', null, 'Total of the picks: ', total))));
     return out;
   }
 
