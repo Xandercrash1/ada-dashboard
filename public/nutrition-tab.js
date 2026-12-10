@@ -179,6 +179,8 @@
   }
   function sheetHtml() {
     const s = S.sheet; if (!s) return '';
+    const off = s.saving ? 'disabled' : '';
+    const busyText = (what, text) => (s.saving === what ? `<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> ${text}` : text);
     const field = (k, l, u) => `<div><label class="${label}" for="nf-${k}">${l} (${u})</label><input id="nf-${k}" data-f="per.${k}" type="number" inputmode="decimal" min="0" step="any" class="${input}" value="${esc(s.per[k])}"></div>`;
     const results = s.results.map((f, i) => `<button data-act="pick" data-i="${i}" class="w-full text-left px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 ${s.chosen && s.chosen.id === f.id ? 'ring-2 ring-indigo-500' : ''}"><span class="block text-sm font-medium">${esc(f.name)}${f.brand ? ' <span class="text-gray-500 font-normal">· ' + esc(f.brand) + '</span>' : ''}</span><span class="block text-xs text-gray-500 dark:text-gray-400">per 100 g: ${r0(f.per100.calories)} kcal · P ${r0(f.per100.protein)} · C ${r0(f.per100.carbs)} · F ${r0(f.per100.fat)}</span></button>`).join('');
     const myFoods = S.foods.length ? `<div><div class="${label}">My foods</div><div class="flex flex-wrap gap-2">${S.foods.map((f, i) => `<span class="inline-flex items-stretch max-w-full rounded-full border border-gray-300 dark:border-white/10 overflow-hidden"><button data-act="myfood" data-i="${i}" class="pl-3 pr-1 py-2 min-w-0 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5 min-h-[40px]">${esc(f.name)}</button><button data-act="del-food" data-id="${esc(f.id)}" class="shrink-0 min-w-[40px] text-lg leading-none text-gray-500 dark:text-gray-400 hover:text-rose-500" aria-label="Remove ${esc(f.name)} from My foods">&times;</button></span>`).join('')}</div></div>` : '';
@@ -197,7 +199,7 @@
         <div><div class="text-xs text-gray-500 dark:text-gray-400 mb-2">Nutrients <b>per serving</b> (filled in from the search; type your own if you like)</div>
           <div class="grid grid-cols-2 gap-3">${field('calories', 'Calories', 'kcal')}${field('protein', 'Protein', 'g')}${field('carbs', 'Carbs', 'g')}${field('fat', 'Fat', 'g')}${field('fiber', 'Fibre', 'g')}${field('sugar', 'Sugar', 'g')}${field('sodium', 'Sodium', 'mg')}</div></div>
         ${s.id ? '' : `<label class="flex items-center gap-2 text-sm"><input type="checkbox" data-f="saveFood" ${s.saveFood ? 'checked' : ''}> Save to My foods for next time</label>`}
-        <div class="flex gap-2 pt-1 sticky bottom-0 bg-white dark:bg-dark-card pb-1">${s.id ? `<button data-act="del-entry" class="${ghost} !text-rose-500">Delete</button>` : ''}<button data-act="sheet-close" class="${ghost} flex-1">Cancel</button><button data-act="save-entry" class="${primary} flex-1">${s.id ? 'Save' : 'Add to log'}</button></div>
+        <div class="flex gap-2 pt-1 sticky bottom-0 bg-white dark:bg-dark-card pb-1">${s.id ? `<button data-act="del-entry" class="${ghost} !text-rose-500" ${off}>${busyText('delete', 'Delete')}</button>` : ''}<button data-act="sheet-close" class="${ghost} flex-1">Cancel</button><button data-act="save-entry" class="${primary} flex-1" ${off}>${busyText('save', s.id ? 'Save' : 'Add to log')}</button></div>
       </div></div>`;
   }
   function applyPortion() {
@@ -232,16 +234,36 @@
     } catch (e) { s.searchErr = e.message; }
     keepScroll(render);
   }
+  // The food log changed, so the 30-day charts must load again.
+  function staleHistory() { S.hist = null; if (S.tab === 'history') loadHistory(); }
+  // One write at a time per sheet: a double tap on a slow phone must not log a food twice.
+  function setSaving(s, what) { s.saving = what; if (S.sheet === s) keepScroll(render); }
+  function sheetFailed(s, e) { if (S.sheet === s) s.searchErr = e.message; else S.err = e.message; s.saving = false; keepScroll(render); }
+  async function deleteEntry() {
+    const s = S.sheet;
+    if (!s || s.saving || !confirm('Delete this food from your log?')) return;
+    setSaving(s, 'delete');
+    try {
+      await api('/api/nutrition/entries/' + s.id, { method: 'DELETE' });
+      if (S.sheet === s) S.sheet = null;
+      staleHistory();
+      await loadDay();
+    } catch (e) { sheetFailed(s, e); }
+  }
   async function saveEntry() {
     const s = S.sheet;
+    if (!s || s.saving) return;
     const body = { date: S.date, meal: s.meal, name: s.name, servings: s.servings, serving: s.serving, per: s.per, source: s.chosen ? 'usda' : (s.source || 'manual'), saveFood: s.saveFood };
+    setSaving(s, 'save');
     try {
       if (s.id) { delete body.date; delete body.saveFood; await api('/api/nutrition/entries/' + s.id, { method: 'PATCH', body }); } else await api('/api/nutrition/entries', { method: 'POST', body });
-      S.sheet = null; S.err = '';
+      if (S.sheet === s) S.sheet = null;
+      S.err = '';
+      staleHistory();
       if (S.coach) refreshLogged();
       if (body.saveFood) S.foods = await api('/api/nutrition/foods');
       await loadDay();
-    } catch (e) { s.searchErr = e.message; keepScroll(render); }
+    } catch (e) { sheetFailed(s, e); }
   }
 
   // ------------------------------------------------------------ History
@@ -867,7 +889,7 @@
     if (a === 'myfood') { const f = S.foods[Number(t.dataset.i)]; const s = S.sheet; s.chosen = null; s.name = f.name; s.serving = f.serving; s.per = Object.assign({}, f.per); s.servings = 1; s.source = 'myfood'; return keepScroll(render); }
     if (a === 'del-food') return deleteFood(t.dataset.id);
     if (a === 'save-entry') return saveEntry();
-    if (a === 'del-entry') { if (!confirm('Delete this food from your log?')) return; api('/api/nutrition/entries/' + S.sheet.id, { method: 'DELETE' }).then(() => { S.sheet = null; return loadDay(); }).catch((e) => { S.err = e.message; S.sheet = null; render(); }); return; }
+    if (a === 'del-entry') return deleteEntry();
     if (a === 'del-weight') { const id = t.dataset.id; window.adaConfirm({ title: 'Delete weigh-in', message: 'Delete this weigh-in?', confirmLabel: 'Delete', danger: true }).then(async (yes) => { if (!yes) return; await api('/api/nutrition/weights/' + id, { method: 'DELETE' }); await loadHistory(); }).catch((e) => { S.err = e.message; render(); }); return; }
     if (a === 'chip') return sendCoach(t.dataset.t);
     if (a === 'saveplan') return savePlan(Number(t.dataset.i), t.dataset.type);
