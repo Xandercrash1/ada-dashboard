@@ -323,7 +323,7 @@
   function sourceHtml(m) {
     const so = m && m.source;
     if (!so || typeof so.url !== 'string' || !/^https?:\/\//i.test(so.url)) return '';
-    return `<div class="text-xs text-gray-500 dark:text-gray-400 mt-2">Source (web search): <a href="${esc(so.url)}" target="_blank" rel="noopener noreferrer" class="underline text-indigo-600 dark:text-indigo-400">${esc(so.name || so.url)}</a></div>`;
+    return `<div class="text-xs text-gray-500 dark:text-gray-400 mt-2">Source (web search): <a href="${esc(so.url)}" target="_blank" rel="noopener noreferrer" class="underline text-indigo-600 dark:text-indigo-400">${esc(so.host || so.url)}</a></div>`;
   }
   function renderCoach() {
     const c = S.coach;

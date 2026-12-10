@@ -8,7 +8,7 @@ const nutrition = require('./nutrition');
 const aiLimits = require('./ai-limits');
 const L = require('./nutrition-lookup');
 
-const GOOD = { found: true, calories: 540, protein_g: 25, carbs_g: 45, fat_g: 28, serving: '1 burger', source_url: 'https://example.com/menu', source_name: 'Example Grill' };
+const GOOD = { found: true, calories: 540, protein_g: 25, carbs_g: 45, fat_g: 28, serving: '1 burger', source_url: 'https://example.com/menu' };
 const LOOKUP_TAG = '<lookup>{"restaurant":"Example Grill","dish":"Big Burger"}</lookup>';
 
 function harness({ runCoach, runLookup, role = '303' }) {
@@ -53,8 +53,9 @@ test('output validation: good passes; bad numbers, javascript: URLs, not-found a
     assert.strictEqual(L.validateResult(JSON.stringify({ ...GOOD, ...bad })), null, JSON.stringify(bad));
   }
   assert.strictEqual(L.validateResult('no json here'), null);
-  const v = L.validateResult(JSON.stringify({ ...GOOD, source_name: '<script>x</script>' }));
-  assert.ok(!/[<>]/.test(v.source_name));
+  const v = L.validateResult(JSON.stringify(GOOD));
+  assert.strictEqual(v.source_name, undefined);   // web names are never kept
+  assert.strictEqual(v.host, 'example.com');
 });
 
 test('restaurantLookup: prompt holds only the two names; failures and bad answers are not-found', async () => {
@@ -114,7 +115,7 @@ test('chat: Coach asks, lookup runs once with names only, figures go back as unt
   assert.ok(coachCalls[1].prompt.includes('UNTRUSTED DATA') && coachCalls[1].prompt.includes('calories 540'));
   assert.ok(!coachCalls[0].prompt.includes('UNTRUSTED DATA'));
   const last = s.messages.at(-1);
-  assert.deepStrictEqual(last.source, { name: 'Example Grill', url: 'https://example.com/menu' });
+  assert.deepStrictEqual(last.source, { host: 'example.com', url: 'https://example.com/menu' });
   assert.ok(!last.content.includes('<lookup>') && !last.content.includes('used_lookup'));
 });
 
@@ -197,7 +198,7 @@ test('names from the previous two user messages count; older ones do not', async
 test('web free text never reaches the second Coach prompt; only numbers and the hostname do', async () => {
   const calls = [];
   const runCoach = async (x) => { calls.push(x); return calls.length === 1 ? LOOKUP_TAG : 'From example.com. <used_lookup/>'; };
-  const bad = { ...GOOD, serving: INJ, source_name: INJ, source_url: 'https://example.com/menu?x=' + encodeURIComponent(INJ) };
+  const bad = { ...GOOD, serving: INJ, source_url: 'https://example.com/menu?x=' + encodeURIComponent(INJ) };
   const t = await harness({ runCoach, runLookup: async () => JSON.stringify(bad) });
   const s = await t.say('Big Burger at Example Grill');
   t.close();
@@ -206,7 +207,7 @@ test('web free text never reaches the second Coach prompt; only numbers and the 
   assert.ok(p.includes('calories 540') && p.includes('Found on: example.com'));
   assert.strictEqual(L.validateResult(JSON.stringify(bad)).serving, '');
   assert.strictEqual(L.validateResult(JSON.stringify({ ...GOOD, serving: '3.5 oz' })).serving, '3.5 oz');
-  assert.ok(s.messages.at(-1).source);   // the display link still carries the (cleaned) name
+  assert.ok(s.messages.at(-1).source);   // the display link shows the hostname
 });
 
 test('the source link shows only when the Coach used the figures', async () => {
@@ -237,4 +238,24 @@ test('a photo message ignores <lookup>: no lookup, no second call, tag stripped'
   assert.ok(calls[0].image);
   const last = s.messages.at(-1);
   assert.ok(!/lookup/.test(last.content) && !last.source);
+});
+
+test('a photo message whose reply is only a <lookup> tag gets one more call with the photo and still succeeds', async () => {
+  let looked = 0; const calls = [];
+  const runCoach = async (x) => { calls.push(x); return calls.length === 1 ? LOOKUP_TAG : 'From the label: 200 kcal.'; };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nutlk-'));
+  const n = nutrition.create({ dataDir, limits: aiLimits.create({ dataDir }), runCoach, runLookup: async () => { looked++; return JSON.stringify(GOOD); } });
+  const app = express(); app.use(express.json({ limit: '10mb' })); app.use((req, res, nx) => { req.user = { username: 'amy', role: 'admin' }; nx(); });
+  n.mount(app, { ownerName: (req) => req.user.username });
+  const server = await new Promise((ok) => { const sv = app.listen(0, '127.0.0.1', () => ok(sv)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/nutrition`;
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200)]).toString('base64');
+  await fetch(base + '/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Big Burger at Example Grill', image: { type: 'image/jpeg', data: jpeg } }) });
+  let s; for (let i = 0; i < 200; i++) { s = await (await fetch(base + '/coach/status')).json(); if (s.state !== 'running') break; await new Promise((x) => setTimeout(x, 10)); }
+  server.close();
+  assert.strictEqual(s.state, 'done');
+  assert.strictEqual(looked, 0); assert.strictEqual(calls.length, 2);
+  assert.ok(calls[1].image && calls[1].prompt.includes('No web lookup is available'));
+  assert.strictEqual(s.messages.at(-1).content, 'From the label: 200 kcal.');
+  assert.ok(!s.messages.at(-1).source);
 });
