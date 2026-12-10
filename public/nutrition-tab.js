@@ -181,7 +181,7 @@
     const s = S.sheet; if (!s) return '';
     const field = (k, l, u) => `<div><label class="${label}" for="nf-${k}">${l} (${u})</label><input id="nf-${k}" data-f="per.${k}" type="number" inputmode="decimal" min="0" step="any" class="${input}" value="${esc(s.per[k])}"></div>`;
     const results = s.results.map((f, i) => `<button data-act="pick" data-i="${i}" class="w-full text-left px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 ${s.chosen && s.chosen.id === f.id ? 'ring-2 ring-indigo-500' : ''}"><span class="block text-sm font-medium">${esc(f.name)}${f.brand ? ' <span class="text-gray-500 font-normal">· ' + esc(f.brand) + '</span>' : ''}</span><span class="block text-xs text-gray-500 dark:text-gray-400">per 100 g: ${r0(f.per100.calories)} kcal · P ${r0(f.per100.protein)} · C ${r0(f.per100.carbs)} · F ${r0(f.per100.fat)}</span></button>`).join('');
-    const myFoods = S.foods.length ? `<div><div class="${label}">My foods</div><div class="flex flex-wrap gap-2">${S.foods.map((f, i) => `<button data-act="myfood" data-i="${i}" class="px-3 py-2 rounded-full text-sm border border-gray-300 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 min-h-[40px]">${esc(f.name)}</button>`).join('')}</div></div>` : '';
+    const myFoods = S.foods.length ? `<div><div class="${label}">My foods</div><div class="flex flex-wrap gap-2">${S.foods.map((f, i) => `<span class="inline-flex items-stretch max-w-full rounded-full border border-gray-300 dark:border-white/10 overflow-hidden"><button data-act="myfood" data-i="${i}" class="pl-3 pr-1 py-2 min-w-0 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5 min-h-[40px]">${esc(f.name)}</button><button data-act="del-food" data-id="${esc(f.id)}" class="shrink-0 min-w-[40px] text-lg leading-none text-gray-500 dark:text-gray-400 hover:text-rose-500" aria-label="Remove ${esc(f.name)} from My foods">&times;</button></span>`).join('')}</div></div>` : '';
     return `<div class="fixed inset-0 z-[1100] bg-black/70 flex items-end sm:items-center justify-center" data-act="sheet-bg">
       <div class="bg-white dark:bg-dark-card w-full sm:max-w-lg max-h-[94vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 space-y-4" role="dialog" aria-modal="true" aria-label="${s.id ? 'Edit food' : 'Add food'}">
         <div class="flex items-center justify-between"><h3 class="font-semibold text-lg">${s.id ? 'Edit food' : 'Add food'}</h3><button data-act="sheet-close" class="px-3 py-2 text-2xl leading-none" aria-label="Close">&times;</button></div>
@@ -221,6 +221,16 @@
     fn();
     const again = document.querySelector('[data-act="sheet-bg"] > div'); if (again) again.scrollTop = top;
     if (focusId) { const el = document.getElementById(focusId); if (el && el.focus) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} } }
+  }
+  // confirm(), not adaConfirm: the app's own dialog opens underneath this pop-up.
+  async function deleteFood(id) {
+    const s = S.sheet, f = S.foods.find((x) => x.id === id);
+    if (!f || !confirm(`Remove "${f.name}" from My foods? Your food log stays as it is.`)) return;
+    try {
+      await api('/api/nutrition/foods/' + id, { method: 'DELETE' });
+      S.foods = await api('/api/nutrition/foods');
+    } catch (e) { s.searchErr = e.message; }
+    keepScroll(render);
   }
   async function saveEntry() {
     const s = S.sheet;
@@ -855,6 +865,7 @@
     if (a === 'search') return doSearch();
     if (a === 'pick') { const s = S.sheet; s.chosen = s.results[Number(t.dataset.i)]; s.portion = 0; s.name = s.chosen.name + (s.chosen.brand ? ' (' + s.chosen.brand + ')' : ''); s.servings = 1; s.source = 'usda'; applyPortion(); return keepScroll(render); }
     if (a === 'myfood') { const f = S.foods[Number(t.dataset.i)]; const s = S.sheet; s.chosen = null; s.name = f.name; s.serving = f.serving; s.per = Object.assign({}, f.per); s.servings = 1; s.source = 'myfood'; return keepScroll(render); }
+    if (a === 'del-food') return deleteFood(t.dataset.id);
     if (a === 'save-entry') return saveEntry();
     if (a === 'del-entry') { if (!confirm('Delete this food from your log?')) return; api('/api/nutrition/entries/' + S.sheet.id, { method: 'DELETE' }).then(() => { S.sheet = null; return loadDay(); }).catch((e) => { S.err = e.message; S.sheet = null; render(); }); return; }
     if (a === 'del-weight') { const id = t.dataset.id; window.adaConfirm({ title: 'Delete weigh-in', message: 'Delete this weigh-in?', confirmLabel: 'Delete', danger: true }).then(async (yes) => { if (!yes) return; await api('/api/nutrition/weights/' + id, { method: 'DELETE' }); await loadHistory(); }).catch((e) => { S.err = e.message; render(); }); return; }

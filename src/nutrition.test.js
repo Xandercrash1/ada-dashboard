@@ -904,6 +904,20 @@ test('household log: off by default, own settings only, opt-in enforced, self al
   assert.strictEqual((await t.call('bob', '303', 'GET', '/day?date=2026-11-25')).json.entries.filter((e) => e.name === 'Chili').length, 1);
   t.close();
 });
+test('my foods: a saved food can be removed, the log stays, and an unknown id is a 404', async () => {
+  const t = await setup();
+  const entry = { date: '2026-11-25', meal: 'lunch', name: 'Typo soup', per: { calories: 200 }, saveFood: true };
+  assert.strictEqual((await t.call('amy', '303', 'POST', '/entries', entry)).status, 201);
+  const [food] = (await t.call('amy', '303', 'GET', '/foods')).json;
+  assert.strictEqual(food.name, 'Typo soup');
+  const del = await t.call('amy', '303', 'DELETE', '/foods/' + food.id);
+  assert.strictEqual(del.status, 200); assert.strictEqual(del.json.ok, true);
+  assert.deepStrictEqual((await t.call('amy', '303', 'GET', '/foods')).json, []);
+  assert.strictEqual((await t.call('amy', '303', 'GET', '/day?date=2026-11-25')).json.entries.length, 1);
+  assert.strictEqual((await t.call('amy', '303', 'DELETE', '/foods/' + food.id)).status, 404);
+  t.close();
+});
+
 test('household log: the dish is added to each person\'s foods once', async () => {
   const t = await setup();
   const n = nutrition.create({ dataDir: t.dataDir });
