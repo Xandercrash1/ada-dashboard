@@ -55,6 +55,9 @@ ada-home dialog p { margin: 0 0 16px; }
 ada-home .h-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 ada-home .h-actions button { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--h-line); background: var(--h-surface); color: inherit; font-weight: 600; cursor: pointer; }
 ada-home .h-actions button.go { background: var(--h-link); border-color: var(--h-link); color: var(--bg); }
+ada-home .h-actions button.h-apart { margin-left: 24px; }
+ada-home .h-idea { min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+ada-home .h-full { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
 ada-home .h-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 8px; }
 ada-home .h-tile { display: block; box-sizing: border-box; text-decoration: none; min-height: 56px; padding: 8px 14px; text-align: left; font-weight: 500; overflow-wrap: anywhere; border-radius: 10px; border: 1px solid var(--h-line); background: var(--h-surface); color: inherit; cursor: pointer; }
 ada-home .h-tile:hover { border-color: var(--h-link); }
@@ -234,21 +237,29 @@ class HomeView extends HTMLElement {
       : `${list.length} ideas waiting for a yes or no`;
     this.r.prows.replaceChildren(...list.slice(0, 8).map(t => {
       const li = el('li', 'h-event'), box = el('div', '');
-      box.style.display = 'grid'; box.style.gap = '4px'; box.style.width = '100%';
-      const name = el('strong', '', t.title), why = el('span', 'h-who', String(t.body || '').split('\n')[0].slice(0, 220));
+      box.style.display = 'grid'; box.style.gap = '4px'; box.style.width = '100%'; box.style.minWidth = '0';
+      const name = el('button', 'h-idea', t.title), why = el('span', 'h-who', String(t.body || '').split('\n')[0].slice(0, 220));
+      const full = el('p', 'h-full', String(t.body || ''));
       const acts = el('div', 'h-actions');
+      name.type = 'button'; full.hidden = true;
+      name.setAttribute('aria-expanded', 'false');
+      name.onclick = () => {
+        full.hidden = !full.hidden;
+        why.hidden = !full.hidden;   // the preview repeats the first line of the full text
+        name.setAttribute('aria-expanded', String(!full.hidden));
+      };
       for (const [label, action, go] of [['Approve', 'approve', true], ['Later', 'later', false], ['Decline', 'decline', false]]) {
-        const b = el('button', go ? 'go' : '', label); b.type = 'button';
+        const b = el('button', go ? 'go' : action === 'decline' ? 'h-apart' : '', label); b.type = 'button';
         b.onclick = async () => {
           acts.querySelectorAll('button').forEach(x => { x.disabled = true; });
           let ok = false;
           try { ok = (await fetch(`/api/feedback/${encodeURIComponent(t.id)}/proposal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })).ok; } catch (e) { /* below */ }
           if (ok) this.loadProposals();
-          else { acts.querySelectorAll('button').forEach(x => { x.disabled = false; }); why.textContent = 'That didn\u2019t save. Try again.'; }
+          else { acts.querySelectorAll('button').forEach(x => { x.disabled = false; }); why.textContent = 'That didn\u2019t save. Try again.'; why.hidden = false; }
         };
         acts.append(b);
       }
-      box.append(name, why, acts); li.append(box);
+      box.append(name, why, full, acts); li.append(box);
       return li;
     }));
   }
