@@ -231,7 +231,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       version: VERSION, today: t, weekStart: monday,
       items, recipes: d.recipes,
       plan: d.plan.filter((p) => p.date >= R.addDays(monday, -7) && p.date <= R.addDays(monday, 20)).sort((a, b) => a.date.localeCompare(b.date) || MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal)),
-      alerts: { expired: items.filter((i) => i.status === 'expired'), soon: items.filter((i) => ['today', 'soon'].includes(i.status)), low: items.filter((i) => i.low) },
+      alerts: { expired: R.expiredItems(items, t), soon: items.filter((i) => ['today', 'soon'].includes(i.status)), low: items.filter((i) => i.low) },
       shopping: shopping(d, t),
       log: d.log.slice(-12).reverse(),
       rules: Object.entries(R.SHELF).map(([k, v]) => ({ category: k, label: v.label, fridge: v.fridge || null, freezer: v.freezer || null, pantry: v.pantry || null })),

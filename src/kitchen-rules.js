@@ -168,6 +168,8 @@ function freshness(item, today) {
   const d = daysBetween(today, item.expiresOn);
   return { status: d < 0 ? 'expired' : d === 0 ? 'today' : d <= 2 ? 'soon' : d <= 7 ? 'week' : 'ok', daysLeft: d };
 }
+// Items whose last good day is before today (no date = never expired).
+const expiredItems = (items, today) => items.filter((i) => i.expiresOn && daysBetween(today, i.expiresOn) < 0);
 const isLow = (item) => item.lowAt != null && item.lowAt !== '' && Number(item.qty) <= Number(item.lowAt);
 
-module.exports = { LOCATIONS, SHELF, CATEGORIES, guessCategory, defaultLocation, shelfLife, addDays, daysBetween, convert, unitInfo, normUnit, words, keyOf, matchScore, isAssumed, planCook, freshness, isLow, round2 };
+module.exports = { LOCATIONS, SHELF, CATEGORIES, guessCategory, defaultLocation, shelfLife, addDays, daysBetween, convert, unitInfo, normUnit, words, keyOf, matchScore, isAssumed, planCook, freshness, expiredItems, isLow, round2 };

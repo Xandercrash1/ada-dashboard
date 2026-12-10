@@ -112,7 +112,8 @@
   // ---------- Inventory
   function renderInventory() {
     const v = S.v, out = [];
-    const soon = v.alerts.expired.concat(v.alerts.soon);
+    const soon = v.alerts.soon;   // expired items have their own card below
+    if (v.alerts.expired.length) out.push(`<div class="${card} border-rose-500/30"><h3 class="font-semibold text-rose-500 mb-1"><i class="fa-solid fa-trash-can"></i> Expired</h3><ul class="space-y-2">${v.alerts.expired.map((i) => `<li class="flex items-center justify-between gap-2 text-sm"><span class="min-w-0">${esc(i.name)} <span class="text-gray-500">${amount(i.qty, i.unit)} · ${esc(i.location)}</span><br>${badge(i)}</span><button class="${ghost} !min-h-[40px] shrink-0 text-rose-500" data-act="item-thrown" data-id="${esc(i.id)}">Thrown out</button></li>`).join('')}</ul></div>`);
     if (soon.length || v.alerts.low.length) {
       out.push(`<div class="${card} border-amber-500/30">${soon.length ? `<h3 class="font-semibold text-amber-600 dark:text-amber-400 mb-1"><i class="fa-solid fa-hourglass-half"></i> Use soon</h3><ul class="space-y-1 mb-2">${soon.map((i) => `<li class="flex justify-between gap-2 text-sm"><span>${esc(i.name)} <span class="text-gray-500">${amount(i.qty, i.unit)} · ${esc(i.location)}</span></span>${badge(i)}</li>`).join('')}</ul>
         <button class="${ghost} w-full" data-act="ask" data-q="What can I make tonight that uses up the things about to go bad?"><i class="fa-solid fa-wand-magic-sparkles"></i> Ideas to use these up</button>` : ''}
@@ -293,6 +294,7 @@
     else if (a === 'item-use') { const q = Number((document.getElementById('kit-use-' + id) || {}).value); run(api(`/items/${id}/use`, { method: 'POST', body: { qty: q } }), 'Updated.'); }
     else if (a === 'item-move') run(api(`/items/${id}`, { method: 'PATCH', body: { location: t.dataset.to } }), `Moved to the ${t.dataset.to}. Its use-by date was worked out again.`);
     else if (a === 'item-del') { S.editId = null; run(api(`/items/${id}?reason=${encodeURIComponent(t.textContent.trim() === 'Toss' ? 'tossed' : 'removed')}`, { method: 'DELETE' }), 'Removed.'); }
+    else if (a === 'item-thrown') { S.editId = null; run(api(`/items/${id}?reason=tossed`, { method: 'DELETE' }), 'Removed.'); }
     else if (a === 'ask' || a === 'chip') { const q = t.dataset.q; if (q.endsWith(': ')) { S.tab = 'assistant'; render(); loadChat(); const ta = document.getElementById('kit-input'); if (ta) { ta.value = q; ta.focus(); } } else { loadChat().then(() => send(q)); } }
     else if (a === 'chat-clear') run(api('/assistant', { method: 'DELETE' })).then(() => { S.chat = []; render(); });
     else if (a === 'cook') openCook(id, t.dataset.plan || null);
