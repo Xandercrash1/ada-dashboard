@@ -817,6 +817,31 @@ test('chat logging: USDA match replaces the estimate only when it fits; portion 
   t.close();
 });
 
+test('chat logging: a named brand uses the USDA label for the amount eaten, else says it is an estimate', async (ctx) => {
+  const asked = [];
+  const label = (name, brand) => ({ name, brand, per100: { calories: 600, protein: 25, carbs: 20, fat: 50, fiber: 6, sugar: 8, sodium: 400 } });
+  const lookup = async (q, brands) => {
+    asked.push([q, brands]);
+    return /jelly/i.test(q) ? [label('Grape Jelly', 'Other Maker')] : [label('Creamy Peanut Butter', 'Other Maker'), label('Creamy Peanut Butter', 'Hannaford')];
+  };
+  const t = await mkLogTest(logReply([
+    { kind: 'food', brand: 'Hannaford', name: 'Creamy peanut butter', grams: 32, servings: 2, kcal: 190, protein: 7, carbs: 8, fat: 16, meal: 'lunch' },
+    { kind: 'food', brand: 'Hannaford', name: 'Grape jelly', grams: 20, kcal: 50, carbs: 13, meal: 'lunch' }]), { lookup });
+  ctx.after(() => t.close());
+  await t.call('amy', '303', 'POST', '/coach', { message: 'Hannaford peanut butter and jelly' }); const s = await finish(t, 'amy', '303');
+  assert.deepStrictEqual(asked, [['Hannaford Creamy peanut butter', true], ['Hannaford Grape jelly', true]], 'branded search only');
+  const es = (await t.call('amy', '303', 'GET', '/day')).json.entries;
+  const pb = es.find((x) => x.name === 'Creamy peanut butter (Hannaford)');
+  assert.ok(pb, JSON.stringify(es.map((x) => x.name)));
+  assert.strictEqual(pb.source, 'usda'); assert.strictEqual(pb.servings, 2); assert.strictEqual(pb.serving, '32 g');
+  assert.strictEqual(pb.total.calories, 384, '600 per 100 g x 32 g x 2 servings');
+  const jelly = es.find((x) => x.name === 'Grape jelly');
+  assert.strictEqual(jelly.source, 'estimate', 'another maker is not a match'); assert.strictEqual(jelly.total.calories, 50);
+  const msg = s.messages.at(-1).content;
+  assert.match(msg, /Creamy peanut butter: figures are from the USDA label data for Hannaford/);
+  assert.match(msg, /Grape jelly: I found no matching USDA label for Hannaford, so these figures are an estimate/);
+});
+
 // ================= 1.0.2: the page states the totals; where a nutrient came from
 test('breakdown: foods largest first with shares, calories from protein/carbs/fat at 4/4/9 kcal per gram', async () => {
   const t = await setup();

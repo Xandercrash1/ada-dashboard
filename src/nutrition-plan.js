@@ -238,7 +238,7 @@ function checkLog(raw, ctx) {
       if (!MEAL_OK.includes(meal)) return { error: 'bad meal' };
       const grams = it.grams === undefined || it.grams === null ? null : fin(it.grams);
       if (grams !== null && (Number.isNaN(grams) || grams <= 0 || grams > 3000)) return { error: 'bad grams' };
-      items.push({ kind: 'food', date, meal, name, serving: clean(it.serving, 60), servings, per, grams, source: it.source === 'usda' ? 'usda' : 'estimate' });
+      items.push({ kind: 'food', date, meal, name, serving: clean(it.serving, 60), servings, per, grams, brand: clean(it.brand, 60), source: it.source === 'usda' ? 'usda' : 'estimate' });
     } else if (it.kind === 'workout') {
       const name = clean(it.name, 80); if (!name) return { error: 'workout has no name' };
       const minutes = fin(it.minutes); if (Number.isNaN(minutes) || minutes < 1 || minutes > 600) return { error: 'bad minutes' };
