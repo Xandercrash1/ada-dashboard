@@ -70,7 +70,7 @@ const invites = require('./invites').create({
 invites.mountPublic(app, { getClientIp });
 // Money page (Plan — Money on the VPS): Alex's own browser session only. This gate runs requireAuth itself and turns
 // every refusal (signed out, loopback "system", other admins, 303, guests) into 404, so it must sit BEFORE requireAuth.
-const moneyApi = require('./money').create({ dataDir: path.join(__dirname, '../data') });
+const moneyApi = require('./money').create({ dataDir: path.join(__dirname, '../data'), plannedPurchases: (who) => userProjectsApi.plannedFor(who) });   // userProjectsApi is created further down; called only per request
 app.use(['/api/money', '/money'], require('./money').gate(requireAuth));
 app.use(requireAuth);                 // everything below requires a session
 app.use((req, res, next) => authorizeRole(req, res, next));   // role wall (fb-1790201502191), defined below
@@ -1242,7 +1242,8 @@ app.post('/api/me/avatar', async (req, res) => {
 deviceEnrollment.mountAdmin(app, { isAdminReq });
 const vaultProjects = require('./projects').create();
 vaultProjects.mount(app, { isAdminReq, readPagesRegistry });   // One Ada: Projects tab data from the read-only vault clone ~/ada-vault (+ each project's pages)
-require('./user-projects').create({ dataDir: DATA_DIR, projectContext: vaultProjects.context, limits: aiLimits }).mount(app, { ownerName, isAdminReq, people: () => taskPeople() });   // New project button: splash pages and documents
+const userProjectsApi = require('./user-projects').create({ dataDir: DATA_DIR, projectContext: vaultProjects.context, limits: aiLimits });
+userProjectsApi.mount(app, { ownerName, isAdminReq, people: () => taskPeople() });   // New project button: splash pages and documents
 const foodLookup = require('./food-lookup').create();
 foodLookup.mount(app);   // USDA nutrient lookup for those pages (ada.lookupFood)
 const nutritionApi = require('./nutrition').create({ dataDir: DATA_DIR, limits: aiLimits, lookup: (q, brands) => foodLookup.lookup(q, brands) });

@@ -38,6 +38,7 @@
   async function load() {
     try {
       S.meta = await api('/meta');
+      if (S.tab === 'month') { try { S.planned = (await api('/planned')).plans || []; } catch (e) { S.planned = []; } }
       if (S.tab === 'month' || S.tab === 'expenses') S.plan = await api('/month?month=' + encodeURIComponent(S.month));
       if (S.tab === 'stmt') S.summary = await api('/summary?month=' + encodeURIComponent(S.month));
       if (S.tab === 'transactions') await loadTx();
@@ -291,6 +292,13 @@
         <button type="button" class="${primary}" data-act="addrule">Add rule</button></div></div></div>`;
   }
 
+  const fmtPlan = (n) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function plannedView() {
+    const plans = S.planned || [];
+    if (!plans.length) return '';
+    return `<div class="${card}"><div class="font-semibold mb-2">Planned purchases</div><ul class="space-y-1 text-sm">${plans.map((p) =>
+      `<li class="flex flex-wrap gap-x-3"><a class="text-indigo-400 hover:text-indigo-300 mr-auto" href="#projects/mine/${encodeURIComponent(p.id)}">${esc(p.name)}</a><span>${esc(fmtPlan(p.total))}</span><span class="${muted}">${p.unpicked ? esc(p.unpicked + (p.unpicked === 1 ? ' part' : ' parts') + ' still to pick') : 'all parts picked'}</span></li>`).join('')}</ul></div>`;
+  }
   const MAIN_TABS = [['month', 'Month'], ['bills', 'Bills'], ['expenses', 'Expenses'], ['cards', 'Cards & budgets']];
   const STMT_TABS = [['stmt', 'Statement overview'], ['transactions', 'Transactions'], ['import', 'Import a CSV'], ['rules', 'Rules & profiles']];
   function render() {
@@ -310,6 +318,7 @@
       ${S.msg ? `<div class="rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-3 py-2 text-sm">${esc(S.msg)}</div>` : ''}
       ${S.err && S.meta ? `<div class="rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 px-3 py-2 text-sm">${esc(S.err)}</div>` : ''}
       ${inStmt ? '' : main}
+      ${!inStmt && S.tab === 'month' ? plannedView() : ''}
       <details id="money-stmt" class="${card}" ${inStmt ? 'open' : ''}><summary class="cursor-pointer font-semibold">Statement import (coming later)</summary>
         <div class="mt-3 space-y-3"><div class="${muted}">On hold: expenses are entered by hand for now. This part is built and tested but not in use yet.</div>
         <div class="flex flex-wrap gap-2">${STMT_TABS.map(tabBtn).join('')}</div>${inStmt ? main : ''}</div></details></div>`;

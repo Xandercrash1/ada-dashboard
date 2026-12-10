@@ -260,7 +260,7 @@ test('storage: dir 0700, file 0600, atomic (no tmp files left), corrupt file is 
 });
 
 // ---------------------------------------------------------------- access guard, through real auth
-function startApp(dataDir) {
+function startApp(dataDir, plannedPurchases) {
   const credFile = path.join(dataDir, 'creds.json');
   const salt = crypto.randomBytes(16);
   fs.writeFileSync(credFile, JSON.stringify({ salt: salt.toString('hex'), passwordHash: auth.hashPassword('pw-alex', salt).toString('hex'), sessionSecret: crypto.randomBytes(32).toString('hex') }));
@@ -272,7 +272,7 @@ function startApp(dataDir) {
   app.use(express.json());
   const { requireAuth } = auth.mountAuth(app, { credentialsFile: credFile, usersFile: path.join(dataDir, 'users.json'), behindProxy: true, secretContext: 'test',
     exempt: (req) => req.get('X-Bridge-Token') === 'bridge-secret' });
-  const m = money.create({ dataDir, clock: () => NOW });
+  const m = money.create({ dataDir, clock: () => NOW, plannedPurchases });
   app.use(['/api/money', '/money'], money.gate(requireAuth));
   app.use(requireAuth);
   app.get('/money', (req, res) => res.send('PAGE'));
@@ -1003,4 +1003,28 @@ test('expected paybacks: old store loads with []; add validates; CLI add-payback
   const sum = money.summarize(m.read(), tx.date.slice(0, 7), []);
   assert.deepEqual([sum.income, sum.spending, sum.owed], [7033, 0, []]);
   taskAuto.rules.clear();
+});
+
+test('planned purchases: only the signed-in owner\'s buy plans with picked totals; others get the gate\'s 404', async () => {
+  const dir = freshDir();
+  const o = (price) => ({ name: 'x', url: '', price, date: '', notes: '', status: 'considering' });
+  const plan = (id, owner, kind, parts) => ({ id, owner, kind, name: id + ' <b>', text: '', blocks: [], links: [], html: '', sharedWith: ['bob'], ...(kind === 'buy' ? { buy: { checklist: [], goals: '', parts } } : {}) });
+  fs.writeFileSync(path.join(dir, 'user-projects.json'), JSON.stringify([
+    plan('up-a', 'alex', 'buy', [{ name: 'g', options: [o(400), o(600)], pick: 1 }, { name: 'c', options: [o(100)], pick: -1 }, { name: 'n', options: [o(null)], pick: 0 }]),
+    plan('up-b', 'bob', 'buy', [{ name: 'g', options: [o(999)], pick: 0 }]),
+    plan('up-c', 'alex', 'doc', []),
+  ]));
+  const up = require('./user-projects').create({ dataDir: dir });
+  const { srv, port } = await startApp(dir, (who) => up.plannedFor(who));
+  const before = fs.readFileSync(path.join(dir, 'user-projects.json'), 'utf8');
+  try {
+    const alex = await login(port, 'alex', 'pw-alex');
+    const r = await req(port, 'GET', '/api/money/planned', { headers: { ...REMOTE, Cookie: alex } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(r.body).plans, [{ id: 'up-a', name: 'up-a <b>', total: 600, unpicked: 1, parts: 3 }]);
+    for (const c of [await login(port, 'bob', 'pw-bob'), await login(port, 'gus', 'pw-gus')]) assert.equal((await req(port, 'GET', '/api/money/planned', { headers: { ...REMOTE, Cookie: c } })).status, 404);
+    assert.equal((await req(port, 'GET', '/api/money/planned', { headers: REMOTE })).status, 404);
+    assert.equal(fs.readFileSync(path.join(dir, 'user-projects.json'), 'utf8'), before);   // read-only
+    assert.deepEqual(up.plannedFor('nobody'), []);
+  } finally { srv.close(); }
 });

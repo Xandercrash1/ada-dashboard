@@ -568,7 +568,12 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
     }));
   }
 
-  return { mount };
+  // Read-only: the owner's own buying plans, for the Money page. Never reads or returns anyone else's.
+  function plannedFor(owner) {
+    return load().filter((p) => p.kind === 'buy' && p.buy && p.owner === owner)
+      .map((p) => ({ id: p.id, name: p.name, total: buyTotal(p.buy), unpicked: p.buy.parts.filter((x) => !(x.pick >= 0 && x.options[x.pick])).length, parts: p.buy.parts.length }));
+  }
+  return { mount, plannedFor };
 }
 
 module.exports = { create, cleanFields, cleanBuy, buyTotal, parseSite, replaceText, SITE_CSP };

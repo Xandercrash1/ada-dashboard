@@ -778,7 +778,7 @@ function gate(requireAuth) {
 
 const newId = (prefix) => `${prefix}-${crypto.randomBytes(6).toString('hex')}`;
 
-function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWaitMs = 200 }) {
+function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWaitMs = 200, plannedPurchases = () => [] }) {
   const dir = path.join(dataDir, 'money');
   const file = path.join(dir, 'money.json');
   const bak = path.join(dir, 'money.json.bak');
@@ -1285,6 +1285,8 @@ function create({ dataDir, subscriptionsFile, clock = () => new Date(), lockWait
         bills: s.recurring.map(billOut), variable: s.variable, profiles: BUILTIN_PROFILES.concat(s.profiles).map(({ id, name, builtin }) => ({ id, name, builtin: !!builtin })),
         rules: compileRules(s.rules).map(x => x.rule) });
     }));
+    // Planned purchases: the signed-in owner's own buying plans (read-only; amounts stay in user-projects). Behind the same two walls as every route here.
+    r.get('/planned', safe((req, res) => res.json({ plans: plannedPurchases(req.user.username) })));
     r.post('/accounts', safe((req, res) => {
       const v = validateAccount(req.body || {}, false, null);
       if (v.errors) return res.status(400).json({ error: v.errors.join('; '), errors: v.errors });
