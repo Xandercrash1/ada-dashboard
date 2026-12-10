@@ -128,6 +128,7 @@ const BUY_STEPS = ['Questions first', 'Budget', 'Privacy', 'Deals', 'Comparison'
 const MAX_PARTS = 50;
 const MAX_OPTIONS = 20;
 const MAX_BUY_BYTES = 256 * 1024;
+const MAX_HISTORY = 30;
 const bad = (message) => { const e = new Error(message); e.status = 400; return e; };
 function emptyBuy() { return { checklist: BUY_STEPS.map(() => ({ done: false, note: '' })), goals: '', parts: [] }; }
 // A bad link or price is dropped (link '' / price null) rather than refusing the whole plan.
@@ -139,7 +140,9 @@ function cleanOption(o) {
   if (typeof o.price === 'number' && Number.isFinite(o.price) && o.price >= 0 && o.price <= 10000000) price = Math.round(o.price * 100) / 100;
   let date = text(o.date, 10).trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
-  return { name: text(o.name, 200).trim(), url, price, date, notes: text(o.notes, 1000), status: o.status === 'chosen' ? 'chosen' : 'considering' };
+  const history = (Array.isArray(o.history) ? o.history : []).filter((h) => h && /^\d{4}-\d{2}-\d{2}$/.test(h.date) && typeof h.price === 'number' && Number.isFinite(h.price) && h.price >= 0 && h.price <= 10000000)
+    .map((h) => ({ date: h.date, price: Math.round(h.price * 100) / 100 })).slice(-MAX_HISTORY);
+  return { name: text(o.name, 200).trim(), url, price, date, notes: text(o.notes, 1000), status: o.status === 'chosen' ? 'chosen' : 'considering', history };
 }
 function cleanBuy(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad('That plan could not be saved.');
@@ -161,6 +164,28 @@ function cleanBuy(v) {
   if (Buffer.byteLength(JSON.stringify(out)) > MAX_BUY_BYTES) throw bad('That plan is too large to save.');
   return out;
 }
+const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+// Price history is the server's record, never the browser's: it is rebuilt from the stored plan.
+// An option whose price differs from the stored one (or is new with a price) gets {date, price} appended;
+// a second change on the same day replaces that day's entry. Newest last, 30 kept.
+function mergeHistory(next, old, today) {
+  const oldParts = (old && old.parts) || [];
+  next.parts.forEach((part, pi) => {
+    const op = oldParts.find((x) => part.name && sameName(x.name, part.name)) || (oldParts[pi] && !part.name && !oldParts[pi].name ? oldParts[pi] : null);
+    part.options.forEach((o, oi) => {
+      const oo = op && (op.options.find((x) => o.name && sameName(x.name, o.name)) || (!o.name && op.options[oi] && !op.options[oi].name ? op.options[oi] : null));
+      const hist = ((oo && oo.history) || []).slice();
+      if (o.price !== null && (!oo || oo.price !== o.price)) {
+        if (hist.length && hist[hist.length - 1].date === today) hist[hist.length - 1].price = o.price;
+        else hist.push({ date: today, price: o.price });
+      }
+      o.history = hist.slice(-MAX_HISTORY);
+    });
+  });
+  if (Buffer.byteLength(JSON.stringify(next)) > MAX_BUY_BYTES) throw bad('That plan is too large to save.');
+  return next;
+}
+const todayStr = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 // Sum of the picked options' prices (an option with no price adds nothing).
 function buyTotal(buy) {
   const sum = ((buy && buy.parts) || []).reduce((t, p) => { const o = p.pick >= 0 && p.options[p.pick]; return t + (o && typeof o.price === 'number' ? o.price : 0); }, 0);
@@ -317,6 +342,7 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       const refused = sharing.change(req.user, p, wanted, people());
       if (refused) return res.status(refused.status).json({ error: refused.error });
       if ('name' in fields && !fields.name) delete fields.name;
+      if (fields.buy) fields.buy = mergeHistory(fields.buy, p.buy, todayStr());
       Object.assign(p, fields, { updatedAt: new Date().toISOString() });
       save(all);
       res.json(view(p, ownerName(req)));
@@ -573,7 +599,34 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
     return load().filter((p) => p.kind === 'buy' && p.buy && p.owner === owner)
       .map((p) => ({ id: p.id, name: p.name, total: buyTotal(p.buy), unpicked: p.buy.parts.filter((x) => !(x.pick >= 0 && x.options[x.pick])).length, parts: p.buy.parts.length }));
   }
-  return { mount, plannedFor };
+
+  // For src/buy-plan-cli.js: the same store file and the same cleaning as the routes.
+  const buyApi = {
+    list: () => load().filter((p) => p.kind === 'buy').map((p) => ({ id: p.id, owner: p.owner, title: p.name })),
+    show: (id) => load().find((p) => p.id === id && p.kind === 'buy') || null,
+    // Sets one option's price (adding the part and option if missing); the change goes into its history.
+    recordPrice(id, { part, option, price, date, url }) {
+      const all = load();
+      const p = all.find((x) => x.id === id && x.kind === 'buy');
+      if (!p) throw bad('That buying plan is not here.');
+      if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) throw bad('The price must be a number, zero or more.');
+      if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('The date must look like 2026-12-31.');
+      const draft = JSON.parse(JSON.stringify(p.buy || emptyBuy()));
+      let pt = draft.parts.find((x) => sameName(x.name, part));
+      if (!pt) { pt = { name: part, options: [], pick: -1 }; draft.parts.push(pt); }
+      let op = pt.options.find((x) => sameName(x.name, option));
+      if (!op) { op = { name: option, url: '', price: null, date: '', notes: '', status: 'considering', history: [] }; pt.options.push(op); }
+      op.price = price;
+      if (url !== undefined) op.url = url;
+      op.date = date || todayStr();
+      p.buy = mergeHistory(cleanBuy(draft), p.buy, op.date);
+      p.updatedAt = new Date().toISOString();
+      save(all);
+      return p.buy;
+    },
+  };
+
+  return { mount, plannedFor, buy: buyApi };
 }
 
-module.exports = { create, cleanFields, cleanBuy, buyTotal, parseSite, replaceText, SITE_CSP };
+module.exports = { create, cleanFields, cleanBuy, buyTotal, mergeHistory, parseSite, replaceText, SITE_CSP };

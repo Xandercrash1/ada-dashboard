@@ -471,6 +471,23 @@
     ['Decision', 'The pick, and the reason.'],
   ];
   const money = (n) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  // "Last checked DATE · was X on DATE" with an arrow against the previous price; a drop is green. Text only.
+  function priceLine(o) {
+    const h = Array.isArray(o.history) ? o.history : [];
+    const last = h.length ? h[h.length - 1] : null;
+    const checked = (last && last.date) || o.date;
+    const line = el('p', { class: 'text-xs text-gray-500 dark:text-gray-400 flex flex-wrap items-center gap-x-2', hidden: !checked });
+    if (!checked) return line;
+    line.append(el('span', null, `Last checked ${checked}`));
+    if (h.length > 1) {
+      const prev = h[h.length - 2];
+      const down = last.price < prev.price;
+      const up = last.price > prev.price;
+      line.append(el('span', null, `was ${money(prev.price)} on ${prev.date}`));
+      if (down || up) line.append(el('span', { class: down ? 'text-emerald-600 font-medium' : 'text-rose-500 font-medium', ariaLabel: down ? 'Price dropped' : 'Price rose' }, down ? '\u25BC dropped' : '\u25B2 rose'));
+    }
+    return line;
+  }
   function buyParts(page, state) {
     const p = state.p;
     const b = p.buy = p.buy || { checklist: [], goals: '', parts: [] };
@@ -531,6 +548,7 @@
             el('div', { class: 'grid gap-2 sm:grid-cols-3' }, urlIn, price, f('date', { type: 'date', ariaLabel: 'Date checked' })),
             urlHint, priceHint,
             f('notes', { maxLength: 1000, placeholder: 'Notes', ariaLabel: 'Notes' }),
+            priceLine(o),
             el('div', { class: 'flex items-center gap-4' }, link, rm));
         });
         const addOpt = el('button', { type: 'button', class: quiet, hidden: !mine || part.options.length >= 20 }, 'Add option');
