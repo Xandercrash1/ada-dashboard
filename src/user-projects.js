@@ -127,20 +127,18 @@ function cleanLinks(v) {
 const BUY_STEPS = ['Questions first', 'Budget', 'Privacy', 'Deals', 'Comparison', 'Decision'];
 const MAX_PARTS = 50;
 const MAX_OPTIONS = 20;
+const MAX_BUY_BYTES = 256 * 1024;
 const bad = (message) => { const e = new Error(message); e.status = 400; return e; };
 function emptyBuy() { return { checklist: BUY_STEPS.map(() => ({ done: false, note: '' })), goals: '', parts: [] }; }
+// A bad link or price is dropped (link '' / price null) rather than refusing the whole plan.
 function cleanOption(o) {
   o = o && typeof o === 'object' ? o : {};
-  const url = text(o.url, 2000).trim();
-  if (url && !/^https?:\/\/\S+$/i.test(url)) throw bad('A link must start with http:// or https://.');
+  let url = text(o.url, 2000).trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) url = '';
   let price = null;
-  if (o.price !== null && o.price !== undefined && o.price !== '') {
-    price = typeof o.price === 'number' ? o.price : NaN;
-    if (!Number.isFinite(price) || price < 0 || price > 10000000) throw bad('A price must be a number.');
-    price = Math.round(price * 100) / 100;
-  }
-  const date = text(o.date, 10).trim();
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('A date must look like 2026-12-31.');
+  if (typeof o.price === 'number' && Number.isFinite(o.price) && o.price >= 0 && o.price <= 10000000) price = Math.round(o.price * 100) / 100;
+  let date = text(o.date, 10).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
   return { name: text(o.name, 200).trim(), url, price, date, notes: text(o.notes, 1000), status: o.status === 'chosen' ? 'chosen' : 'considering' };
 }
 function cleanBuy(v) {
@@ -149,7 +147,7 @@ function cleanBuy(v) {
   const checklist = BUY_STEPS.map((_, i) => ({ done: !!(list[i] && list[i].done), note: text(list[i] && list[i].note, 300) }));
   const parts = Array.isArray(v.parts) ? v.parts : [];
   if (parts.length > MAX_PARTS) throw bad(`A plan can have up to ${MAX_PARTS} parts.`);
-  return {
+  const out = {
     checklist, goals: text(v.goals, 4000),
     parts: parts.map((p) => {
       p = p && typeof p === 'object' ? p : {};
@@ -160,6 +158,8 @@ function cleanBuy(v) {
       return { name: text(p.name, 200).trim(), options: opts, pick };
     }),
   };
+  if (Buffer.byteLength(JSON.stringify(out)) > MAX_BUY_BYTES) throw bad('That plan is too large to save.');
+  return out;
 }
 // Sum of the picked options' prices (an option with no price adds nothing).
 function buyTotal(buy) {

@@ -18,18 +18,21 @@ test('cleanBuy fixes the six steps, trims values and keeps a valid pick', () => 
   assert.strictEqual(cleanBuy({ parts: [{ options: [opt()], pick: 5 }] }).parts[0].pick, -1);
 });
 
-test('cleanBuy rejects bad links, non-number prices, bad dates and too many parts or options', () => {
-  const one = (o) => ({ parts: [{ name: 'p', options: [opt(o)] }] });
-  assert.throws(() => cleanBuy(one({ url: 'javascript:alert(1)' })), /http/);
-  assert.throws(() => cleanBuy(one({ url: 'ftp://x.example' })), /http/);
-  assert.throws(() => cleanBuy(one({ price: 'cheap' })), /number/);
-  assert.throws(() => cleanBuy(one({ price: '12' })), /number/);
-  assert.throws(() => cleanBuy(one({ price: -1 })), /number/);
-  assert.throws(() => cleanBuy(one({ date: 'tomorrow' })), /date/i);
+test('cleanBuy drops a bad link, price or date instead of refusing the plan, and refuses only size limits', () => {
+  const one = (o) => cleanBuy({ parts: [{ name: 'p', options: [opt(o)] }] }).parts[0].options[0];
+  assert.strictEqual(one({ url: 'javascript:alert(1)' }).url, '');
+  assert.strictEqual(one({ url: 'ftp://x.example' }).url, '');
+  assert.strictEqual(one({ url: 'example.com' }).url, '');
+  assert.strictEqual(one({ url: 'https://example.com/a' }).url, 'https://example.com/a');
+  assert.strictEqual(one({ price: 'cheap' }).price, null);
+  assert.strictEqual(one({ price: '12' }).price, null);
+  assert.strictEqual(one({ price: -1 }).price, null);
+  assert.strictEqual(one({ date: 'tomorrow' }).date, '');
   assert.throws(() => cleanBuy({ parts: Array.from({ length: 51 }, () => ({ name: 'p', options: [] })) }), /50/);
   assert.throws(() => cleanBuy({ parts: [{ name: 'p', options: Array.from({ length: 21 }, () => opt()) }] }), /20/);
   assert.throws(() => cleanBuy('nope'));
-  assert.strictEqual(cleanBuy(one({ url: '' })).parts[0].options[0].url, '');
+  const big = { parts: Array.from({ length: 50 }, () => ({ name: 'p', options: Array.from({ length: 20 }, () => opt({ notes: 'x'.repeat(1000), name: 'y'.repeat(200) })) })) };
+  assert.throws(() => cleanBuy(big), /too large/);
 });
 
 test('buyTotal sums only the picked options', () => {
@@ -46,10 +49,10 @@ test('buyTotal sums only the picked options', () => {
 test('cleanFields only touches buy when it is sent, and existing fields still clean as before', () => {
   assert.strictEqual('buy' in cleanFields({ name: 'x' }), false);
   assert.strictEqual(cleanFields({ buy: { goals: 'g' } }).buy.goals, 'g');
-  assert.throws(() => cleanFields({ buy: { parts: [{ options: [opt({ url: 'javascript:1' })] }] } }));
+  assert.strictEqual(cleanFields({ buy: { parts: [{ options: [opt({ url: 'javascript:1' })] }] } }).buy.parts[0].options[0].url, '');
 });
 
-test('a buying plan is created, saved through PATCH, shows its total, and bad input is refused with 400', async () => {
+test('a buying plan is created, saved through PATCH, shows its total, and only structure or size problems give 400', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upb-'));
   const mod = create({ dataDir: dir, run: async () => '' });
   const routes = {};
@@ -71,8 +74,14 @@ test('a buying plan is created, saved through PATCH, shows its total, and bad in
   assert.strictEqual(saved.body.buyTotal, 400);
   assert.strictEqual(saved.body.buy.checklist[0].done, true);
   const bad = await call('patch /api/user-projects/:id', { id: made.id }, { buy: { parts: [{ options: [opt({ url: 'javascript:alert(1)' })] }] } });
-  assert.strictEqual(bad.code, 400);
-  assert.strictEqual((await call('get /api/user-projects/:id', { id: made.id }, {})).body.buyTotal, 400);   // refused save changed nothing
+  assert.strictEqual(bad.code, 200);   // a bad link is dropped, the plan still saves
+  assert.strictEqual(bad.body.buy.parts[0].options[0].url, '');
+  const neg = await call('patch /api/user-projects/:id', { id: made.id }, { buy: { parts: [{ name: 'g', options: [opt({ price: -5 })], pick: 0 }] } });
+  assert.strictEqual(neg.code, 200);
+  assert.strictEqual(neg.body.buy.parts[0].options[0].price, null);
+  const many = { buy: { parts: Array.from({ length: 51 }, () => ({ name: 'p', options: [] })) } };
+  assert.strictEqual((await call('patch /api/user-projects/:id', { id: made.id }, many)).code, 400);
+  await call('patch /api/user-projects/:id', { id: made.id }, { buy: good });
   who = 'sam';
   assert.strictEqual((await call('patch /api/user-projects/:id', { id: made.id }, { buy: good })).code, 404);   // not shared: same rule as other kinds
   who = 'alex';

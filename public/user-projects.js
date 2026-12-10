@@ -503,22 +503,40 @@
           const chosen = part.pick === oi;
           const pickBox = el('input', { type: 'radio', name: `buy-pick-${pi}`, checked: chosen, disabled: !mine, ariaLabel: 'This is the pick', class: 'h-5 w-5' });
           pickBox.onchange = () => { part.pick = oi; o.status = 'chosen'; part.options.forEach((x, k) => { if (k !== oi && x.status === 'chosen') x.status = 'considering'; }); save(); drawParts(); };
+          const hint = (text) => el('p', { class: 'text-xs text-amber-600', role: 'status', hidden: true }, text);
+          const urlHint = hint('That link was not saved. Use a full web address.');
+          const priceHint = hint('That price was not saved. Use a number, zero or more.');
           const f = (key, props, cls) => field(cls || '', { value: o[key] == null ? '' : o[key], ...props }, (e) => { o[key] = e.value; save(); });
-          const price = field('', { type: 'number', min: 0, step: '0.01', value: o.price == null ? '' : o.price, placeholder: 'Price', ariaLabel: 'Price' }, (e) => { o.price = e.value === '' ? null : Number(e.value); save(); sum(); });
+          const urlIn = field('', { value: o.url || '', maxLength: 2000, placeholder: 'https://link', ariaLabel: 'Link' }, (e) => {
+            let v = e.value.trim();
+            if (v && !/^https?:\/\//i.test(v) && /^[^\s/]+\.[^\s/]+\S*$/.test(v)) v = `https://${v}`;   // "example.com/x" becomes a link
+            const ok = !v || /^https?:\/\/\S+$/i.test(v);
+            urlHint.hidden = ok;
+            o.url = ok ? v : '';
+            save();
+          });
+          const price = field('', { type: 'number', min: 0, step: '0.01', value: o.price == null ? '' : o.price, placeholder: 'Price', ariaLabel: 'Price' }, (e) => {
+            const n = e.value === '' ? null : Number(e.value);
+            const ok = n === null || (Number.isFinite(n) && n >= 0);
+            priceHint.hidden = ok;
+            o.price = ok ? n : null;
+            save(); sum();
+          });
           const link = o.url && /^https?:\/\/\S+$/i.test(o.url) ? el('a', { href: o.url, target: '_blank', rel: 'noopener noreferrer', class: 'text-sm text-indigo-500 hover:underline break-all' }, 'Open link') : null;
           const status = el('span', { class: `text-xs px-2 py-0.5 rounded-full ${chosen ? 'bg-emerald-600 text-white' : 'bg-gray-200 dark:bg-white/10'}` }, chosen ? 'chosen' : 'considering');
           const rm = el('button', { type: 'button', class: 'text-sm text-rose-500 hover:underline min-h-10', hidden: !mine }, 'Remove');
           rm.onclick = () => { part.options.splice(oi, 1); part.pick = part.pick === oi ? -1 : part.pick > oi ? part.pick - 1 : part.pick; save(); drawParts(); };
           return el('div', { class: `grid gap-2 p-3 rounded-lg border ${chosen ? 'border-emerald-500' : 'border-gray-200 dark:border-dark-border'}` },
             el('div', { class: 'flex items-center gap-2' }, pickBox, f('name', { maxLength: 200, placeholder: 'Option name', ariaLabel: 'Option name' }, 'flex-1 min-w-0'), status),
-            el('div', { class: 'grid gap-2 sm:grid-cols-3' }, f('url', { maxLength: 2000, placeholder: 'https://link', ariaLabel: 'Link', type: 'url' }), price, f('date', { type: 'date', ariaLabel: 'Date checked' })),
+            el('div', { class: 'grid gap-2 sm:grid-cols-3' }, urlIn, price, f('date', { type: 'date', ariaLabel: 'Date checked' })),
+            urlHint, priceHint,
             f('notes', { maxLength: 1000, placeholder: 'Notes', ariaLabel: 'Notes' }),
             el('div', { class: 'flex items-center gap-4' }, link, rm));
         });
         const addOpt = el('button', { type: 'button', class: quiet, hidden: !mine || part.options.length >= 20 }, 'Add option');
         addOpt.onclick = () => { part.options.push({ name: '', url: '', price: null, date: '', notes: '', status: 'considering' }); save(); drawParts(); };
         const rmPart = el('button', { type: 'button', class: 'text-sm text-rose-500 hover:underline min-h-10', hidden: !mine }, 'Remove part');
-        rmPart.onclick = () => { b.parts.splice(pi, 1); save(); drawParts(); sum(); };
+        rmPart.onclick = () => { b.parts.splice(pi, 1); save(); drawParts(); sum(); addPart.hidden = !mine || b.parts.length >= 50; };
         return el('div', { class: `${card} p-3 grid gap-3` }, nm, ...opts, el('div', { class: 'flex items-center justify-between' }, addOpt, rmPart));
       }));
       sum();
