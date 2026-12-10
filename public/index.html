@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Ada Operations Hub</title>
   <meta name="color-scheme" content="light dark">
   <!-- THEME RESOLVER — runs before paint to prevent a dark/light flash.
@@ -239,7 +239,14 @@
     .typing-dot:nth-child(1) { animation-delay: -0.32s; }
     .typing-dot:nth-child(2) { animation-delay: -0.16s; }
     @keyframes typingBounce { 0%, 80%, 100% { transform: scale(0); opacity: 0.5; } 40% { transform: scale(1); opacity: 1; } }
-
+    /* Phone home bar and notch: viewport-fit=cover draws edge to edge, so keep content clear of the insets (0 elsewhere). */
+    body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+    #mobile-nav { padding-bottom: calc(0.625rem + env(safe-area-inset-bottom, 0px)); }
+    .fixed.inset-0.items-end { padding-bottom: env(safe-area-inset-bottom, 0px); } /* bottom sheets */
+    @media (max-width: 767.98px) {
+      body.pb-24 { padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
+      #dynamic-bubbles-container { bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
+    }
   </style>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400..900&family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap" rel="stylesheet">
 </head>
