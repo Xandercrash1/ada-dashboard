@@ -178,13 +178,27 @@
     const fields = state.dirty;
     if (!fields) return;
     state.dirty = null;
-    try { const fresh = await api(`/api/user-projects/${state.p.id}`, 'PATCH', fields); state.p.updatedAt = fresh.updatedAt; setSaved(state, 'Saved'); }
-    catch (e) { state.dirty = Object.assign(fields, state.dirty || {}); setSaved(state, `Not saved: ${e.message}`, true); }
-  }
-  // Text pasted from elsewhere comes in as plain text, so a page keeps one look.
-  function plainPaste(e) {
-    e.preventDefault();
-    document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
+    // One save at a time, so the ids the server hands back are in place before the next one is sent.
+    const run = async () => {
+      // The part and option objects as they are now: the server's reply is matched to these, even if the lists change while it is sent.
+      const refs = fields.buy ? state.p.buy.parts.map((pt) => ({ pt, opts: pt.options.slice() })) : null;
+      try {
+        const fresh = await api(`/api/user-projects/${state.p.id}`, 'PATCH', fields);
+        state.p.updatedAt = fresh.updatedAt;
+        if (refs && fresh.buy) {   // ids and price history are the server's; keep them so the next save is matched by id
+          refs.forEach((r, i) => {
+            const fp = fresh.buy.parts[i];
+            if (!fp) return;
+            r.pt.id = fp.id;
+            r.opts.forEach((o, j) => { const fo = fp.options[j]; if (fo) { o.id = fo.id; o.history = fo.history; } });
+          });
+          if (state.buyRefresh) state.buyRefresh();
+        }
+        setSaved(state, 'Saved');
+      } catch (e) { state.dirty = Object.assign(fields, state.dirty || {}); setSaved(state, `Not saved: ${e.message}`, true); }
+    };
+    state.flushing = (state.flushing || Promise.resolve()).then(run);
+    return state.flushing;
   }
   function editable(tag, cls, value, hint, onChange, canEdit, id) {
     const e = el(tag, { class: `${cls} empty:before:content-[attr(data-hint)] empty:before:text-gray-400 outline-none rounded hover:outline-1 focus:ring-2 focus:ring-indigo-500 break-words`, textContent: value, data: { hint } });
@@ -475,7 +489,7 @@
   function priceLine(o) {
     const h = Array.isArray(o.history) ? o.history : [];
     const last = h.length ? h[h.length - 1] : null;
-    const checked = (last && last.date) || o.date;
+    const checked = [last && last.date, o.date].filter(Boolean).sort().pop();
     const line = el('p', { class: 'text-xs text-gray-500 dark:text-gray-400 flex flex-wrap items-center gap-x-2', hidden: !checked });
     if (!checked) return line;
     line.append(el('span', null, `Last checked ${checked}`));
@@ -513,7 +527,10 @@
     out.push(el('section', { class: 'grid gap-2' }, el('h3', { class: 'text-lg font-semibold' }, 'Goals & requirements'), goals));
     // 3. parts
     const partsHost = el('div', { class: 'grid gap-4' });
+    const lines = [];
+    state.buyRefresh = () => lines.forEach((f) => f());
     const drawParts = () => {
+      lines.length = 0;
       partsHost.replaceChildren(...b.parts.map((part, pi) => {
         const nm = field('font-medium', { value: part.name, maxLength: 200, placeholder: 'Part (for example Graphics card)', ariaLabel: 'Part name' }, (e) => { part.name = e.value; save(); });
         const opts = part.options.map((o, oi) => {
@@ -541,6 +558,9 @@
           });
           const link = o.url && /^https?:\/\/\S+$/i.test(o.url) ? el('a', { href: o.url, target: '_blank', rel: 'noopener noreferrer', class: 'text-sm text-indigo-500 hover:underline break-all' }, 'Open link') : null;
           const status = el('span', { class: `text-xs px-2 py-0.5 rounded-full ${chosen ? 'bg-emerald-600 text-white' : 'bg-gray-200 dark:bg-white/10'}` }, chosen ? 'chosen' : 'considering');
+          const lineHost = el('div');
+          const drawLine = () => lineHost.replaceChildren(priceLine(o));
+          drawLine(); lines.push(drawLine);
           const rm = el('button', { type: 'button', class: 'text-sm text-rose-500 hover:underline min-h-10', hidden: !mine }, 'Remove');
           rm.onclick = () => { part.options.splice(oi, 1); part.pick = part.pick === oi ? -1 : part.pick > oi ? part.pick - 1 : part.pick; save(); drawParts(); };
           return el('div', { class: `grid gap-2 p-3 rounded-lg border ${chosen ? 'border-emerald-500' : 'border-gray-200 dark:border-dark-border'}` },
@@ -548,7 +568,7 @@
             el('div', { class: 'grid gap-2 sm:grid-cols-3' }, urlIn, price, f('date', { type: 'date', ariaLabel: 'Date checked' })),
             urlHint, priceHint,
             f('notes', { maxLength: 1000, placeholder: 'Notes', ariaLabel: 'Notes' }),
-            priceLine(o),
+            lineHost,
             el('div', { class: 'flex items-center gap-4' }, link, rm));
         });
         const addOpt = el('button', { type: 'button', class: quiet, hidden: !mine || part.options.length >= 20 }, 'Add option');

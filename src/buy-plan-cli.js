@@ -46,6 +46,6 @@ function run(argv, dataDir) {
 
 if (require.main === module) {
   try { console.log(JSON.stringify(run(process.argv.slice(2)), null, 2)); }
-  catch (e) { console.error(e.message); process.exit(1); }
+  catch (e) { console.log(JSON.stringify({ error: e.message })); process.exit(1); }
 }
 module.exports = { run };

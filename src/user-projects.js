@@ -131,6 +131,8 @@ const MAX_BUY_BYTES = 256 * 1024;
 const MAX_HISTORY = 30;
 const bad = (message) => { const e = new Error(message); e.status = 400; return e; };
 function emptyBuy() { return { checklist: BUY_STEPS.map(() => ({ done: false, note: '' })), goals: '', parts: [] }; }
+const cleanId = (v) => (typeof v === 'string' && /^[a-f0-9]{12}$/.test(v) ? v : '');
+const newId = () => crypto.randomBytes(6).toString('hex');
 // A bad link or price is dropped (link '' / price null) rather than refusing the whole plan.
 function cleanOption(o) {
   o = o && typeof o === 'object' ? o : {};
@@ -142,7 +144,7 @@ function cleanOption(o) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
   const history = (Array.isArray(o.history) ? o.history : []).filter((h) => h && /^\d{4}-\d{2}-\d{2}$/.test(h.date) && typeof h.price === 'number' && Number.isFinite(h.price) && h.price >= 0 && h.price <= 10000000)
     .map((h) => ({ date: h.date, price: Math.round(h.price * 100) / 100 })).slice(-MAX_HISTORY);
-  return { name: text(o.name, 200).trim(), url, price, date, notes: text(o.notes, 1000), status: o.status === 'chosen' ? 'chosen' : 'considering', history };
+  return { id: cleanId(o.id), name: text(o.name, 200).trim(), url, price, date, notes: text(o.notes, 1000), status: o.status === 'chosen' ? 'chosen' : 'considering', history };
 }
 function cleanBuy(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad('That plan could not be saved.');
@@ -158,28 +160,50 @@ function cleanBuy(v) {
       if (options.length > MAX_OPTIONS) throw bad(`A part can have up to ${MAX_OPTIONS} options.`);
       const opts = options.map(cleanOption);
       let pick = Number.isInteger(p.pick) && p.pick >= 0 && p.pick < opts.length ? p.pick : -1;
-      return { name: text(p.name, 200).trim(), options: opts, pick };
+      return { id: cleanId(p.id), name: text(p.name, 200).trim(), options: opts, pick };
     }),
   };
   if (Buffer.byteLength(JSON.stringify(out)) > MAX_BUY_BYTES) throw bad('That plan is too large to save.');
   return out;
 }
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
-// Price history is the server's record, never the browser's: it is rebuilt from the stored plan.
-// An option whose price differs from the stored one (or is new with a price) gets {date, price} appended;
-// a second change on the same day replaces that day's entry. Newest last, 30 kept.
+// Puts {date, price} into a history in date order (newest last); the same date is replaced; 30 kept.
+function addHistory(hist, date, price) {
+  const h = hist.filter((e) => e.date !== date);
+  h.push({ date, price });
+  h.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return h.slice(-MAX_HISTORY);
+}
+// Finds the stored item for an incoming one, using each stored item at most once. Only ids that exist in the
+// stored plan count; an item with no id at all may match a legacy stored item (no id yet) by name, once.
+function matchStored(item, stored, used) {
+  const free = (x) => !used.has(x);
+  const hit = item.id ? stored.find((x) => x.id === item.id && free(x))
+    : item.name ? stored.find((x) => !x.id && free(x) && sameName(x.name, item.name)) : null;
+  if (hit) used.add(hit);
+  return hit || null;
+}
+// Gives every part and option an id (keeps the ones it has).
+function ensureIds(buy) {
+  buy.parts.forEach((p) => { p.id = p.id || newId(); p.options.forEach((o) => { o.id = o.id || newId(); }); });
+  return buy;
+}
+// Price history is the server's record, never the browser's: it is rebuilt from the stored plan, matched by id.
+// An option whose price differs from the stored one (or is new with a price) gets {date, price} added;
+// a second change on the same day replaces that day's entry. Ids are server-made: an unknown id is a new option.
 function mergeHistory(next, old, today) {
   const oldParts = (old && old.parts) || [];
-  next.parts.forEach((part, pi) => {
-    const op = oldParts.find((x) => part.name && sameName(x.name, part.name)) || (oldParts[pi] && !part.name && !oldParts[pi].name ? oldParts[pi] : null);
-    part.options.forEach((o, oi) => {
-      const oo = op && (op.options.find((x) => o.name && sameName(x.name, o.name)) || (!o.name && op.options[oi] && !op.options[oi].name ? op.options[oi] : null));
-      const hist = ((oo && oo.history) || []).slice();
-      if (o.price !== null && (!oo || oo.price !== o.price)) {
-        if (hist.length && hist[hist.length - 1].date === today) hist[hist.length - 1].price = o.price;
-        else hist.push({ date: today, price: o.price });
-      }
-      o.history = hist.slice(-MAX_HISTORY);
+  const usedParts = new Set();
+  next.parts.forEach((part) => {
+    const op = matchStored(part, oldParts, usedParts);
+    part.id = op ? (op.id || newId()) : newId();
+    const usedOpts = new Set();
+    part.options.forEach((o) => {
+      const oo = op ? matchStored(o, op.options, usedOpts) : null;
+      o.id = oo ? (oo.id || newId()) : newId();
+      let hist = ((oo && oo.history) || []).map((h) => ({ date: h.date, price: h.price }));
+      if (o.price !== null && (!oo || oo.price !== o.price)) hist = addHistory(hist, today, o.price);
+      o.history = hist;
     });
   });
   if (Buffer.byteLength(JSON.stringify(next)) > MAX_BUY_BYTES) throw bad('That plan is too large to save.');
@@ -609,17 +633,27 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       const all = load();
       const p = all.find((x) => x.id === id && x.kind === 'buy');
       if (!p) throw bad('That buying plan is not here.');
-      if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) throw bad('The price must be a number, zero or more.');
+      if (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > 10000000) throw bad('The price must be a number from 0 to 10,000,000.');
       if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('The date must look like 2026-12-31.');
-      const draft = JSON.parse(JSON.stringify(p.buy || emptyBuy()));
+      if (url !== undefined && !/^https?:\/\/\S+$/i.test(url)) throw bad('The link must start with http:// or https://.');
+      const when = date || todayStr();
+      p.buy = ensureIds(p.buy || emptyBuy());   // legacy options get their ids first, so the merge below matches by id
+      const draft = cleanBuy(JSON.parse(JSON.stringify(p.buy)));
       let pt = draft.parts.find((x) => sameName(x.name, part));
-      if (!pt) { pt = { name: part, options: [], pick: -1 }; draft.parts.push(pt); }
+      if (!pt) { pt = { id: newId(), name: part, options: [], pick: -1 }; draft.parts.push(pt); }
       let op = pt.options.find((x) => sameName(x.name, option));
-      if (!op) { op = { name: option, url: '', price: null, date: '', notes: '', status: 'considering', history: [] }; pt.options.push(op); }
-      op.price = price;
+      if (!op) { op = { id: newId(), name: option, url: '', price: null, date: '', notes: '', status: 'considering', history: [] }; pt.options.push(op); }
       if (url !== undefined) op.url = url;
-      op.date = date || todayStr();
-      p.buy = mergeHistory(cleanBuy(draft), p.buy, op.date);
+      const latest = op.history.length ? op.history[op.history.length - 1].date : '';
+      if (latest && when < latest) {
+        // An older check: it goes into the history in date order and leaves the current price alone.
+        op.history = addHistory(op.history, when, price);
+        p.buy = cleanBuy(draft);
+      } else {
+        op.price = price;
+        op.date = when;
+        p.buy = mergeHistory(cleanBuy(draft), p.buy, when);
+      }
       p.updatedAt = new Date().toISOString();
       save(all);
       return p.buy;
