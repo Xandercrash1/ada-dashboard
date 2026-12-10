@@ -1,7 +1,7 @@
 /*
  * user-projects.js — projects made with the "New project" button on the Projects tab.
  *
- * A project is a splash page or a document, stored on the server in data/user-projects.json.
+ * A project is a splash page, a document or a buying plan, stored on the server in data/user-projects.json.
  * Only its owner (and an admin) sees it until the owner shares it with people or roles (src/sharing.js). Building a site
  * is optional and runs a one-shot `claude -p` with no tools, so a description can only ever
  * produce a file. That file is someone else's code to every other viewer, so it is only ever
@@ -123,12 +123,56 @@ function cleanLinks(v) {
     .filter((l) => l.label && /^https?:\/\/\S+$/i.test(l.url));
 }
 
+// Buying plan (kind 'buy'): a six-step checklist, goals text, and parts with options. No budget amount lives here.
+const BUY_STEPS = ['Questions first', 'Budget', 'Privacy', 'Deals', 'Comparison', 'Decision'];
+const MAX_PARTS = 50;
+const MAX_OPTIONS = 20;
+const bad = (message) => { const e = new Error(message); e.status = 400; return e; };
+function emptyBuy() { return { checklist: BUY_STEPS.map(() => ({ done: false, note: '' })), goals: '', parts: [] }; }
+function cleanOption(o) {
+  o = o && typeof o === 'object' ? o : {};
+  const url = text(o.url, 2000).trim();
+  if (url && !/^https?:\/\/\S+$/i.test(url)) throw bad('A link must start with http:// or https://.');
+  let price = null;
+  if (o.price !== null && o.price !== undefined && o.price !== '') {
+    price = typeof o.price === 'number' ? o.price : NaN;
+    if (!Number.isFinite(price) || price < 0 || price > 10000000) throw bad('A price must be a number.');
+    price = Math.round(price * 100) / 100;
+  }
+  const date = text(o.date, 10).trim();
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('A date must look like 2026-12-31.');
+  return { name: text(o.name, 200).trim(), url, price, date, notes: text(o.notes, 1000), status: o.status === 'chosen' ? 'chosen' : 'considering' };
+}
+function cleanBuy(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad('That plan could not be saved.');
+  const list = Array.isArray(v.checklist) ? v.checklist : [];
+  const checklist = BUY_STEPS.map((_, i) => ({ done: !!(list[i] && list[i].done), note: text(list[i] && list[i].note, 300) }));
+  const parts = Array.isArray(v.parts) ? v.parts : [];
+  if (parts.length > MAX_PARTS) throw bad(`A plan can have up to ${MAX_PARTS} parts.`);
+  return {
+    checklist, goals: text(v.goals, 4000),
+    parts: parts.map((p) => {
+      p = p && typeof p === 'object' ? p : {};
+      const options = Array.isArray(p.options) ? p.options : [];
+      if (options.length > MAX_OPTIONS) throw bad(`A part can have up to ${MAX_OPTIONS} options.`);
+      const opts = options.map(cleanOption);
+      let pick = Number.isInteger(p.pick) && p.pick >= 0 && p.pick < opts.length ? p.pick : -1;
+      return { name: text(p.name, 200).trim(), options: opts, pick };
+    }),
+  };
+}
+// Sum of the picked options' prices (an option with no price adds nothing).
+function buyTotal(buy) {
+  const sum = ((buy && buy.parts) || []).reduce((t, p) => { const o = p.pick >= 0 && p.options[p.pick]; return t + (o && typeof o.price === 'number' ? o.price : 0); }, 0);
+  return Math.round(sum * 100) / 100;
+}
 function cleanFields(body) {
   const out = {};
   if ('name' in body) out.name = text(body.name, 120).trim();
   if ('text' in body) out.text = text(body.text, 4000);
   if ('blocks' in body) out.blocks = cleanBlocks(body.blocks);
   if ('links' in body) out.links = cleanLinks(body.links);
+  if ('buy' in body) out.buy = cleanBuy(body.buy);
   if ('html' in body) out.html = sanitizeHtml(text(body.html, 500000), DOC_HTML);
   return out;
 }
@@ -181,7 +225,7 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
   const view = (p, who) => {
     const job = p.owner === who ? jobs.get(p.id) : null;
     const v = sharing.view(p);
-    return { ...p, ...v, share: v.sharedWith.length > 0, mine: p.owner === who, versions: versions(p.id).length, drafts: p.owner === who ? drafts(p.id).length : 0, job: job ? { state: job.state, error: job.error || '' } : null };
+    return { ...p, ...v, ...(p.kind === 'buy' && p.buy ? { buyTotal: buyTotal(p.buy) } : {}), share: v.sharedWith.length > 0, mine: p.owner === who, versions: versions(p.id).length, drafts: p.owner === who ? drafts(p.id).length : 0, job: job ? { state: job.state, error: job.error || '' } : null };
   };
   const touch = (id, fields) => {
     const all = load();
@@ -241,14 +285,14 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       const body = req.body || {};
       const name = text(body.name, 120).trim();
       if (!name) return res.status(400).json({ error: 'Give the project a name.' });
-      if (!['splash', 'doc'].includes(body.kind)) return res.status(400).json({ error: 'Choose a splash page or a document.' });
+      if (!['splash', 'doc', 'buy'].includes(body.kind)) return res.status(400).json({ error: 'Choose a splash page, a document or a buying plan.' });
       // Only admins can read vault projects, so only they can tie a page to one.
       const belongsTo = body.project ? projectContext(text(body.project, 120)) : null;
       if (body.project && (!belongsTo || !isAdminReq(req))) return res.status(400).json({ error: 'That project is not available.' });
       const all = load();
       if (all.filter((p) => p.owner === who).length >= MAX_PROJECTS_PER_USER) return res.status(400).json({ error: 'You have reached the project limit.' });
       const now = new Date().toISOString();
-      const p = { id: `up-${crypto.randomBytes(8).toString('hex')}`, owner: who, kind: body.kind, name, text: text(body.text, 4000), blocks: [], links: [], html: '', sharedWith: [], hasImage: false, hasSite: false, ...(belongsTo ? { project: belongsTo.slug, projectName: belongsTo.name } : {}), ...(typeof body.migratedFrom === 'string' && isAdminReq(req) ? { migratedFrom: text(body.migratedFrom, 64) } : {}), createdAt: now, updatedAt: now };
+      const p = { id: `up-${crypto.randomBytes(8).toString('hex')}`, owner: who, kind: body.kind, name, text: text(body.text, 4000), blocks: [], links: [], html: '', ...(body.kind === 'buy' ? { buy: emptyBuy() } : {}), sharedWith: [], hasImage: false, hasSite: false, ...(belongsTo ? { project: belongsTo.slug, projectName: belongsTo.name } : {}), ...(typeof body.migratedFrom === 'string' && isAdminReq(req) ? { migratedFrom: text(body.migratedFrom, 64) } : {}), createdAt: now, updatedAt: now };
       all.push(p);
       save(all);
       res.json(view(p, who));
@@ -266,6 +310,7 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       // Sharing alone is open to the owner and admins; every other change is the owner's.
       const p = Object.keys(fields).length ? findOwned(req, res, all) : find(req, res, all);
       if (!p) return;
+      if ('buy' in fields && p.kind !== 'buy') return res.status(400).json({ error: 'Only a buying plan has these sections.' });
       // Older screens send share: true/false, meaning every 303 account or nobody.
       const wanted = 'sharedWith' in body ? body.sharedWith : typeof body.share === 'boolean' ? (body.share ? ['@303'] : []) : undefined;
       if (!Object.keys(fields).length && wanted === undefined) return res.json(view(p, ownerName(req)));
@@ -526,4 +571,4 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
   return { mount };
 }
 
-module.exports = { create, cleanFields, parseSite, replaceText, SITE_CSP };
+module.exports = { create, cleanFields, cleanBuy, buyTotal, parseSite, replaceText, SITE_CSP };
