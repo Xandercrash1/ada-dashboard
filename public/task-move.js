@@ -27,7 +27,7 @@
   function openMenu(anchor, id, onMoved) {
     const doc = root.document;
     const old = doc.getElementById('ada-move-menu');
-    if (old) old.remove();
+    if (old) { if (old._close) old._close(); else old.remove(); }
     const menu = doc.createElement('div');
     menu.id = 'ada-move-menu';
     menu.style.cssText = 'position:fixed;z-index:1000;min-width:11rem;max-width:calc(100vw - 16px);padding:6px;border-radius:12px;background:#1e1b2e;color:#e2e8f0;border:1px solid rgba(255,255,255,.15);box-shadow:0 8px 24px rgba(0,0,0,.4);display:grid;gap:2px;font-size:13px;';
@@ -35,6 +35,7 @@
     msg.style.cssText = 'color:#fca5a5;padding:2px 8px;font-size:12px;';
     msg.hidden = true;
     const close = () => { menu.remove(); doc.removeEventListener('mousedown', outside, true); doc.removeEventListener('keydown', onKey, true); };
+    menu._close = close;
     const outside = (e) => { if (!menu.contains(e.target) && e.target !== anchor) close(); };
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     const send = async (date) => {
@@ -55,7 +56,7 @@
     };
     const item = (text, onclick) => {
       const b = doc.createElement('button'); b.type = 'button'; b.textContent = text;
-      b.style.cssText = 'text-align:left;padding:8px 10px;border-radius:8px;background:none;border:0;color:inherit;cursor:pointer;min-height:36px;';
+      b.style.cssText = 'text-align:left;padding:8px 10px;border-radius:8px;background:none;border:0;color:inherit;cursor:pointer;min-height:44px;';
       b.onmouseenter = () => { b.style.background = 'rgba(255,255,255,.08)'; }; b.onmouseleave = () => { b.style.background = 'none'; };
       b.onclick = onclick; return b;
     };

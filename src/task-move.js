@@ -18,6 +18,8 @@ function create({ app, store, engine, sharing, view }) {
         const t = tasks[idx];
         const field = t.type === 'recurring' ? 'nextDue' : t.type === 'scheduled' ? 'dueDate' : null;
         if (!field) { result = { status: 400, body: { error: 'This task has no date to move.' } }; return; }
+        // A repeating task moved past its end date would drop out of every view without a word (todo-engine skips it).
+        if (field === 'nextDue' && t.endDate && date > t.endDate) { result = { status: 400, body: { error: `That's after this task's end date (${t.endDate}).` } }; return; }
         tasks[idx] = { ...t, [field]: date, updatedAt: new Date().toISOString() };
         store.writeTasks(tasks);
         result = { status: 200, body: view(tasks[idx]) };

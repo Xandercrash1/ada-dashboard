@@ -49,6 +49,14 @@ test('moves a repeating task: nextDue only; frequency, endDate, devices untouche
   assert.deepStrictEqual(t.devices, ['adaone']); assert.strictEqual(t.dueDate, undefined);
 });
 
+test('a repeating task cannot be moved past its end date', async () => {
+  const s = setup([rep]);
+  const r = await post(s.app, '/api/todo/tasks/r/move', { date: '2027-02-01' });
+  assert.strictEqual(r.status, 400); assert.match(r.body.error, /end date \(2027-01-31\)/);
+  assert.strictEqual(s.get()[0].nextDue, '2026-12-02');
+  assert.strictEqual((await post(s.app, '/api/todo/tasks/r/move', { date: '2027-01-31' })).status, 200);
+});
+
 test('a task the full validator would refuse can still be moved', async () => {
   const s = setup([{ ...one, devices: 'adaone,mac', priority: 'urgent!!' }]);
   const r = await post(s.app, '/api/todo/tasks/a/move', { date: '2026-12-20' });
