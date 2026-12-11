@@ -211,7 +211,7 @@ function splitLog(text) {
   return { present: !!m, block: m ? extractJson(m[1]) : null, visible: s.replace(/<log>[\s\S]*?<\/log>/gi, '').trim() };
 }
 const mealForHour = (h) => (h < 10.5 ? 'breakfast' : h < 15 ? 'lunch' : h < 21 ? 'dinner' : 'snack');
-// ctx: { today (YYYY-MM-DD), hour (Eastern, 0-24 decimal), weightKg, lastWaistCm }
+// ctx: { today (YYYY-MM-DD), hour (Eastern, 0-24 decimal), weightKg, lastWaistCm, photo (this turn had a label photo) }
 // Returns { items } or { error }. A malformed item rejects the whole block; numbers out of range are pulled back and noted.
 function checkLog(raw, ctx) {
   if (!isObj(raw) || !Array.isArray(raw.items) || !raw.items.length || raw.items.length > 12) return { error: 'items malformed' };
@@ -238,7 +238,7 @@ function checkLog(raw, ctx) {
       if (!MEAL_OK.includes(meal)) return { error: 'bad meal' };
       const grams = it.grams === undefined || it.grams === null ? null : fin(it.grams);
       if (grams !== null && (Number.isNaN(grams) || grams <= 0 || grams > 3000)) return { error: 'bad grams' };
-      items.push({ kind: 'food', date, meal, name, serving: clean(it.serving, 60), servings, per, grams, brand: clean(it.brand, 60), source: ['usda', 'label'].includes(it.source) ? it.source : 'estimate' });
+      items.push({ kind: 'food', date, meal, name, serving: clean(it.serving, 60), servings, per, grams, brand: clean(it.brand, 60), source: it.source === 'usda' || (it.source === 'label' && ctx.photo) ? it.source : 'estimate' });
     } else if (it.kind === 'workout') {
       const name = clean(it.name, 80); if (!name) return { error: 'workout has no name' };
       const minutes = fin(it.minutes); if (Number.isNaN(minutes) || minutes < 1 || minutes > 600) return { error: 'bad minutes' };

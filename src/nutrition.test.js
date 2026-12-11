@@ -891,6 +891,21 @@ test('after a log the page states the day totals, not the model; context carries
 // ---- nutrition label photos
 const PNG = { type: 'image/png', data: Buffer.from('89504e470d0a1a0a0000', 'hex').toString('base64') };
 
+test('source "label" without a photo is treated as an estimate, so the USDA check runs', async (ctx) => {
+  const asked = [];
+  const lookup = async (q) => { asked.push(q); return /banana/i.test(q) ? [{ name: 'Bananas, raw', per100: { calories: 89, protein: 1.1, carbs: 22.8, fat: 0.3, fiber: 2.6, sugar: 12.2, sodium: 1 } }] : []; };
+  const t = await mkLogTest(logReply([
+    { kind: 'food', name: 'Banana', grams: 118, kcal: 140, source: 'label', meal: 'snack' },
+    { kind: 'food', name: 'Naan', grams: 90, kcal: 260, source: 'label', meal: 'snack' }]), { lookup });
+  ctx.after(() => t.close());
+  await t.call('amy', '303', 'POST', '/coach', { message: 'a banana and naan' }); await finish(t, 'amy', '303');
+  assert.deepStrictEqual(asked, ['Banana', 'Naan']);
+  const es = (await t.call('amy', '303', 'GET', '/day')).json.entries;
+  const by = (n) => es.find((x) => x.name === n);
+  assert.strictEqual(by('Banana').source, 'usda'); assert.ok(Math.abs(by('Banana').total.calories - 105) <= 1, 'usda: 89 x 1.18');
+  assert.strictEqual(by('Naan').source, 'estimate');
+});
+
 test('label photo: checked, sent to the Coach only for that turn, logged with label figures, never stored', async (ctx) => {
   const seen = [];
   const item = { kind: 'food', brand: 'Acme', name: 'Granola', grams: 55, servings: 1.5, kcal: 250, protein: 6, carbs: 36, fat: 9, meal: 'breakfast' };

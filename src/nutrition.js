@@ -1072,7 +1072,7 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
         // The log block is checked and enriched before anything is written.
         let logItems = null, logNotes = [];
         if (sl.present) {
-          const chk = sl.block ? plan.checkLog(sl.block, logCtx(load(user))) : { error: 'bad block' };
+          const chk = sl.block ? plan.checkLog(sl.block, { ...logCtx(load(user)), photo: !!photo }) : { error: 'bad block' };
           if (chk.error) visible += '\n\n_(I tried to log that, but the details did not pass the checks, so nothing was logged. Tell me again, or add it by hand.)_';
           else { logItems = photo ? chk.items.filter((i) => i.kind === 'food').map((i) => ({ ...i, source: 'label' })) : chk.items; logNotes = [...chk.notes, ...await enrichLog(logItems)]; }
         }
