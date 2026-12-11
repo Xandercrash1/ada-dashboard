@@ -842,6 +842,18 @@ test('chat logging: a named brand uses the USDA label for the amount eaten, else
   assert.match(msg, /Grape jelly: I found no matching USDA label for Hannaford, so these figures are an estimate/);
 });
 
+test('chat logging: a USDA brand name is cleaned and capped before it is stored', async (ctx) => {
+  const brand = 'Hannaford\u0000\u0007\n<Foods> ' + 'x'.repeat(100);
+  const lookup = async () => [{ name: 'Creamy Peanut Butter', brand, per100: { calories: 600, protein: 25, carbs: 20, fat: 50, fiber: 6, sugar: 8, sodium: 400 } }];
+  const t = await mkLogTest(logReply([{ kind: 'food', brand: 'Hannaford', name: 'Creamy peanut butter', grams: 32, kcal: 190, meal: 'lunch' }]), { lookup });
+  ctx.after(() => t.close());
+  await t.call('amy', '303', 'POST', '/coach', { message: 'Hannaford peanut butter' }); const s = await finish(t, 'amy', '303');
+  const cleaned = 'Hannaford Foods ' + 'x'.repeat(44);   // 60 characters
+  const es = (await t.call('amy', '303', 'GET', '/day')).json.entries;
+  assert.deepStrictEqual(es.map((x) => x.name), [`Creamy peanut butter (${cleaned})`]);
+  assert.ok(s.messages.at(-1).content.includes(`USDA label data for ${cleaned}.`));
+});
+
 // ================= 1.0.2: the page states the totals; where a nutrient came from
 test('breakdown: foods largest first with shares, calories from protein/carbs/fat at 4/4/9 kcal per gram', async () => {
   const t = await setup();

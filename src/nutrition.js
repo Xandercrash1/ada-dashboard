@@ -473,7 +473,8 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
       const f = item.grams / 100, per = {};
       for (const k of NUTS) per[k] = r1((hit.per100[k] || 0) * f);
       if (item.per.calories > 0 && (per.calories > item.per.calories * 2.5 || per.calories < item.per.calories * 0.4)) return null;
-      return { per, brand: item.brand ? hit.brand : '', name: item.brand && !inName ? `${item.name} (${hit.brand})`.slice(0, 120) : item.name, serving: `${r1(item.grams)} g` };
+      const label = plan.clean(hit.brand, 60);
+      return { per, brand: item.brand ? label : '', name: item.brand && !inName ? `${item.name} (${label})`.slice(0, 120) : item.name, serving: `${r1(item.grams)} g` };
     } catch (e) { return null; }
   }
   // Returns the lines the reply needs about where a branded food's figures came from (the model writes before the lookup).
