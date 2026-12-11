@@ -275,12 +275,17 @@ class HomeView extends HTMLElement {
     const n = d.daysOverdue;
     this.r.odname.textContent = t.name;
     this.r.odmeta.textContent = `${t.project || 'No project'} \u00b7 ${n} ${n === 1 ? 'day' : 'days'} overdue \u00b7 due ${d.dueDate}`;
-    const defer = el('button', 'go', 'Defer'), del = el('button', '', 'Delete');
-    defer.type = 'button'; del.type = 'button';
+    const defer = el('button', 'go', 'Move to\u2026'), edit = el('button', '', 'Edit'), del = el('button', '', 'Delete');
+    defer.type = 'button'; edit.type = 'button'; del.type = 'button';
     const handled = async () => { try { await fetch('/api/todo/overdue-review/handled', { method: 'POST' }); } catch (e) { /* the card returns on reload */ } this.r.od.hidden = true; };
+    // Move to: one tap changes only the date (src/task-move.js); a repeating task skips this time. That handles the card.
     defer.onclick = () => {
+      if (!window.adaTaskMove) return;
+      window.adaTaskMove.openMenu(defer, t.id, async () => { await handled(); });
+    };
+    // Edit: the full form. Saving the task there handles it; closing without saving leaves the card.
+    edit.onclick = () => {
       if (typeof window.openEditTodoModal !== 'function') return;
-      // Saving this task in the editor handles it; closing the editor without saving leaves the card.
       const onSaved = (ev) => { if (ev.detail && ev.detail.id === t.id) { window.removeEventListener('ada-todo-saved', onSaved); handled(); } };
       window.removeEventListener('ada-todo-saved', this._odSaved);
       this._odSaved = onSaved;
@@ -291,14 +296,14 @@ class HomeView extends HTMLElement {
       const rep = t.type === 'recurring' ? ' This deletes the whole repeating task, not just this time.'
         : t.autoKind === 'ticket' ? ' Its ticket stays in Server > Feedback but stops asking you.' : '';
       if (!await window.adaConfirm({ title: 'Delete task', message: `Delete \u201c${t.name}\u201d? This can't be undone.${rep}`, confirmLabel: 'Delete', danger: true })) return;
-      del.disabled = defer.disabled = true;
+      del.disabled = defer.disabled = edit.disabled = true;
       let ok = false;
       try { ok = (await fetch(`/api/todo/tasks/${encodeURIComponent(t.id)}`, { method: 'DELETE' })).ok; } catch (e) { /* below */ }
-      if (!ok) { del.disabled = defer.disabled = false; if (window.showToast) window.showToast('That didn\u2019t delete. Try again.', 'error'); return; }
+      if (!ok) { del.disabled = defer.disabled = edit.disabled = false; if (window.showToast) window.showToast('That didn\u2019t delete. Try again.', 'error'); return; }
       await handled();
       if (window.showToast) window.showToast(`Deleted \u201c${t.name}\u201d`, 'success');
     };
-    this.r.odacts.replaceChildren(defer, del);
+    this.r.odacts.replaceChildren(defer, edit, del);
   }
 
   // Kitchen (2026-11-24): two cards from the shared 303 kitchen, each shown only when it has something:

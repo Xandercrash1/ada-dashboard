@@ -1183,7 +1183,7 @@ function authorizeRole(req, res, next) {
   // TODO tasks — the handlers filter every list to the user's own tags (fb-1790204578669)
   if (['/api/todo', '/api/todo/projects', '/api/todo/completed', '/api/todo/people'].includes(p) && m === 'GET') return next();
   if (p === '/api/todo/tasks' && (m === 'GET' || m === 'POST')) return next();
-  if ((mm = /^\/api\/todo\/tasks\/([^/]+)(\/complete)?$/.exec(p))) {
+  if ((mm = /^\/api\/todo\/tasks\/([^/]+)(\/complete|\/move)?$/.exec(p))) {
     if (!taskVisibleTo(req, todoStore.readTasks().find(t => t.id === mm[1]))) return deny();
     if (mm[2] ? m === 'POST' : (m === 'PATCH' || m === 'DELETE')) return next();
   }
@@ -4557,6 +4557,9 @@ app.patch('/api/todo/tasks/:id', (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// Move a task's date only, without the full edit form (src/task-move.js).
+require('./task-move').create({ app, store: todoStore, engine: todoEngine, sharing, view: taskView });
 
 app.delete('/api/todo/tasks/:id', (req, res) => {
   try {

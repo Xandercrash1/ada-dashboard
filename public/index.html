@@ -92,6 +92,7 @@
   <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
   <script src="/vendor/marked/marked.min.js"></script>
   <script src="/safe-md.js"></script><!-- safeMd(): Markdown that cannot run script (2026-11-25) -->
+  <script src="/task-move.js"></script><!-- "Move to" date menu for tasks (fb-1796873579826) -->
   <script src="/event-form.js"></script><!-- Home "Add event" form -> request body -->
   <script src="projects-tab.js" defer></script><!-- One Ada: Projects tab -->
   <script src="nutrition-tab.js" defer></script><!-- Nutrition tab (admin + 303) -->
@@ -1978,6 +1979,7 @@
               <div class="todo-actions flex items-center gap-1.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity absolute right-4 top-3 bg-dark-bg/80 backdrop-blur-sm pl-2 rounded-l-lg z-10">
                 ${t.device ? `<span class="px-2 py-0.5 rounded text-[9px] font-semibold border bg-gray-800 text-gray-300 border-gray-700" title="Needs this device">${escapeHtml(DEVICE_LABELS[t.device] || t.device)}</span>` : (t.devices && t.devices.length ? `<span class="px-2 py-0.5 rounded text-[9px] font-semibold border bg-gray-800 text-gray-300 border-gray-700" title="The first of these computers to start it claims it">${escapeHtml(devicesLabel(t.devices))}</span>` : '')}
                 <span class="px-2 py-0.5 rounded text-[9px] font-semibold border ${todoPriorityBadgeClass(t.priority)}">${escapeHtml(t.priority || 'Low')}</span>
+                ${t.type === 'recurring' || t.type === 'scheduled' ? `<button onclick="moveTodoTask(this, '${escapeHtml(t.id)}')" class="not-guest text-gray-500 hover:text-indigo-400 text-xs p-1 transition-colors" title="Move to another day"><i class="fa-regular fa-calendar"></i></button>` : ''}
                 <button onclick="openEditTodoModal('${escapeHtml(t.id)}')" class="not-guest text-gray-500 hover:text-indigo-400 text-xs p-1 transition-colors" title="Edit">
                   <i class="fa-solid fa-pen"></i>
                 </button>
@@ -2483,6 +2485,13 @@
       await loadTodoDaily();
     }
     window.openEditTodoModal = openEditTodoModal;
+
+    // "Move to": change only the date (fb-1796873579826; public/task-move.js). A repeating task skips this time.
+    function moveTodoTask(btn, id) {
+      if (!window.adaTaskMove) return;
+      window.adaTaskMove.openMenu(btn, id, async () => { await loadTodoManage(); await loadTodoDaily(); });
+    }
+    window.moveTodoTask = moveTodoTask;
 
     // --- 1.5 MEDIA UPLOADER & STORAGE ---
     function switchServerTab(tab) {
