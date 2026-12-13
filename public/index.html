@@ -4364,6 +4364,19 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         setFeedbackLoadError(true);
         return;
       }
+      // Counts always come from the unfiltered list.
+      if (feedbackStatusFilter === 'all' && feedbackTypeFilter === 'all') {
+        feedbackCountItems = feedbackItems;
+      } else {
+        try {
+          const all = await fetch('/api/feedback');
+          if (!all.ok) throw new Error('HTTP ' + all.status);
+          const allData = await all.json();
+          feedbackCountItems = Array.isArray(allData) ? allData : (Array.isArray(allData.items) ? allData.items : []);
+        } catch (err) {
+          console.error('Failed to load feedback counts', err); // keep previous numbers
+        }
+      }
       renderFeedbackList();
       updateFeedbackBadges();
     }
@@ -4387,9 +4400,12 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       container.parentNode.insertBefore(banner, container);
     }
 
+    let feedbackCountItems = [];
     function updateFeedbackBadges() {
+      const homeBugs = document.getElementById('home-stat-bugs');
+      if (homeBugs) homeBugs.innerText = feedbackCountItems.filter(i => i.type === 'bug' && i.status !== 'done' && i.status !== 'wont-do').length.toString();
       // Feedback notification bubble should only show a number for in-progress items, not new or completed.
-      const inProgressCount = feedbackItems.filter(f => f.status === 'in-progress').length;
+      const inProgressCount = feedbackCountItems.filter(f => f.status === 'in-progress').length;
       const deskBadge = document.getElementById('badge-feedback-count');
       if (deskBadge) {
         deskBadge.textContent = inProgressCount;
@@ -4443,8 +4459,6 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
     }
 
     function renderFeedbackList() {
-      const homeBugs = document.getElementById('home-stat-bugs');
-      if (homeBugs) homeBugs.innerText = feedbackItems.filter(i => i.type === 'bug' && i.status !== 'done' && i.status !== 'wont-do').length.toString();
       const container = document.getElementById('feedback-list');
       if (!container) return;
 
