@@ -1614,6 +1614,31 @@
       if (text != null) e.textContent = text;
       return e;
     }
+    // Nightly run is ~03:30, so a success older than 36 hours means a night was missed.
+    function backupsNotes(d, now) {
+      const LIMIT_H = 36;
+      const quiet = (iso) => {
+        const h = (now - new Date(iso).getTime()) / 3600000;
+        if (!(h > LIMIT_H)) return null;
+        return h < 48 ? `${Math.round(h)} hours` : `${Math.round(h / 24)} days`;
+      };
+      const ago = (iso) => {
+        const h = (now - new Date(iso).getTime()) / 3600000;
+        if (h < 1) return `${Math.max(0, Math.round(h * 60))} min ago`;
+        if (h < 48) return `${Math.round(h)} hours ago`;
+        return `${Math.round(h / 24)} days ago`;
+      };
+      const out = [];
+      const dr = d.drive, lr = d.lastRun;
+      if (!dr) out.push({ warn: true, text: 'No Drive copy on record: no recent off-server copy' });
+      else if (!dr.ok) out.push({ warn: true, text: `Google Drive copy: FAILED, ${ago(dr.at)}` });
+      else if (quiet(dr.at)) out.push({ warn: true, text: `No Drive copy for ${quiet(dr.at)}` });
+      else out.push({ warn: false, text: `Google Drive copy: worked, ${ago(dr.at)}` });
+      if (!lr) out.push({ warn: true, text: 'No VPS backup run on record' });
+      else if (!lr.ok) out.push({ warn: true, text: `Last VPS run failed ${ago(lr.at)}: ${lr.text}` });
+      else if (quiet(lr.at)) out.push({ warn: true, text: `No VPS backup run for ${quiet(lr.at)}` });
+      return out;
+    }
     async function loadBackups() {
       const list = document.getElementById('backups-list'), notes = document.getElementById('backups-notes'), err = document.getElementById('backups-error');
       if (!list) return;
@@ -1637,10 +1662,7 @@
         }
         if (!d.devices.length) list.append(backupsEl('p', 'text-xs text-gray-500', 'No backup repositories found.'));
         notes.replaceChildren();
-        const dr = d.drive;
-        notes.append(backupsEl('p', dr && !dr.ok ? 'text-rose-400' : '',
-          dr ? `Google Drive copy: ${dr.ok ? 'worked' : 'FAILED'}, ${backupsAgo(dr.at)}` : 'Google Drive copy: no record in the log'));
-        if (d.lastRun && !d.lastRun.ok) notes.append(backupsEl('p', 'text-rose-400', `Last VPS run failed ${backupsAgo(d.lastRun.at)}: ${d.lastRun.text}`));
+        for (const n of backupsNotes(d, Date.now())) notes.append(backupsEl('p', n.warn ? 'text-rose-400' : '', n.text));
         notes.append(backupsEl('p', '', d.homeCopyNote));
       } catch (e) {
         err.textContent = 'Could not load backups.';
