@@ -3702,8 +3702,16 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
     async function clearCurrentChat() {
       if (!activeSessionId) return;
       if (!await adaConfirm({ title: 'Clear chat', message: 'Clear message history for this agent session?', confirmLabel: 'Clear', danger: true })) return;
-      const res = await fetch(`/api/agent/sessions/${activeSessionId}/clear`, { method: 'POST' });
-      const updated = await res.json();
+      let res, updated;
+      try {
+        res = await fetch(`/api/agent/sessions/${activeSessionId}/clear`, { method: 'POST' });
+        updated = await res.json().catch(() => ({}));
+      } catch (e) { showAppToast('Clear failed — server unreachable', 'error'); return; }
+      if (!res.ok || !Array.isArray(updated.messages)) {
+        showAppToast(updated.error || `Clear failed (${res.status})`, 'error');
+        if (res.status === 404) loadAgentSessions();
+        return;
+      }
       const session = agentSessions.find(s => s.id === activeSessionId);
       if (session) session.messages = updated.messages;
       renderChatMessages(updated.messages);
@@ -3711,7 +3719,15 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
 
     async function deleteAgentSession(id) {
       if (!await adaConfirm({ title: 'Delete session', message: 'Delete this agent session?', confirmLabel: 'Delete', danger: true })) return;
-      await fetch(`/api/agent/sessions/${id}`, { method: 'DELETE' });
+      try {
+        const res = await fetch(`/api/agent/sessions/${id}`, { method: 'DELETE' });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showAppToast(data.error || `Delete failed (${res.status})`, 'error');
+          if (res.status === 404) loadAgentSessions();
+          return;
+        }
+      } catch (e) { showAppToast('Delete failed — server unreachable', 'error'); return; }
       if (activeSessionId === id) activeSessionId = null;
       loadAgentSessions();
     }
