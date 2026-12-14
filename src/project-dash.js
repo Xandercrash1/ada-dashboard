@@ -101,10 +101,32 @@ function createDash(root) {
   };
   const exists = (slug) => fs.existsSync(fileOf(slug));
 
+  // Startup: remove leftover tmp files (from a crash mid-write) older than an hour.
+  try {
+    for (const name of fs.readdirSync(root)) {
+      if (!name.endsWith('.tmp')) continue;
+      const p = path.join(root, name);
+      try { if (Date.now() - fs.statSync(p).mtimeMs > 3600000) fs.unlinkSync(p); } catch { /* ignore */ }
+    }
+  } catch { /* root may not exist yet */ }
+
+  /** Parse the project file; if it is damaged fall back to the .bak copy. */
+  function parseFile(slug, f) {
+    try { return { state: JSON.parse(fs.readFileSync(f, 'utf8')), recovered: false }; } catch (e) {
+      try {
+        const state = JSON.parse(fs.readFileSync(`${f}.bak`, 'utf8'));
+        console.warn(`project-dash: ${slug}.json could not be parsed (${e.message}); using ${slug}.json.bak`);
+        return { state, recovered: true };
+      } catch {
+        throw new DashError(500, `The dashboard file for project "${slug}" is damaged and has no usable backup.`);
+      }
+    }
+  }
+
   function readRaw(slug) {
     const f = fileOf(slug);
     if (!fs.existsSync(f)) throw new DashError(404, 'This project has no dashboard yet.');
-    return JSON.parse(fs.readFileSync(f, 'utf8'));
+    return parseFile(slug, f).state;
   }
 
   /** Every read first releases blocked items that are due (timer passed or blockers done), so the
@@ -135,7 +157,8 @@ function createDash(root) {
     return withLock(slug, () => {
       const f = fileOf(slug);
       let state;
-      if (fs.existsSync(f)) state = JSON.parse(fs.readFileSync(f, 'utf8'));
+      let recovered = false;
+      if (fs.existsSync(f)) ({ state, recovered } = parseFile(slug, f));
       else if (create) state = empty();
       else throw new DashError(404, 'This project has no dashboard yet.');
       const out = mutate(state);
@@ -143,6 +166,8 @@ function createDash(root) {
       state.savedAt = nowIso();
       const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+      // keep the last good file as .bak (never overwrite the good .bak with a damaged main file)
+      if (!recovered && fs.existsSync(f)) fs.copyFileSync(f, `${f}.bak`);
       fs.renameSync(tmp, f);
       return out === undefined ? state : out;
     });
