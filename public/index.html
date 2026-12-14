@@ -3273,9 +3273,10 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         });
         
         if (!res.ok && res.status !== 409) {
-          throw new Error(`HTTP ${res.status}`);
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error((errBody && errBody.error) || `HTTP ${res.status}`);
         }
-        
+
         const data = await res.json();
 
         const tb = document.getElementById('thinking-indicator');
@@ -4313,6 +4314,8 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
           startJobPolling(pmSessionId, data.jobId, data);
         } else if (data && data.session && session) {
           session.messages = data.session.messages;
+        } else if (!res.ok && typeof showAppToast === 'function') {
+          showAppToast((data && data.error) || `HTTP ${res.status}`, 'error');
         }
       } catch (err) {
         console.error('PM chat send failed', err);
