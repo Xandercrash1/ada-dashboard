@@ -124,6 +124,7 @@
     });
   </script>
   <script>
+    window.tailwind = window.tailwind || {}; // CDN script may be blocked/offline; don't throw
     tailwind.config = {
       darkMode: 'class',
       theme: {
