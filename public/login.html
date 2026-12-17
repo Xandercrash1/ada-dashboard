@@ -124,15 +124,21 @@
       </div>
       <div>
         <label for="password" class="block text-xs font-semibold text-gray-400 mb-1.5">Password</label>
-        <input
-          type="password"
-          id="password"
-          name="password"
-          autocomplete="current-password"
-          required
-          class="w-full bg-dark-bg border border-dark-border rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition-all"
-          placeholder="••••••••"
-        />
+        <div class="relative">
+          <input
+            type="password"
+            id="password"
+            name="password"
+            autocomplete="current-password"
+            required
+            class="w-full bg-dark-bg border border-dark-border rounded-lg pl-3.5 pr-10 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition-all"
+            placeholder="••••••••"
+          />
+          <button type="button" id="toggle-pw" aria-label="Show password" aria-pressed="false" class="absolute inset-y-0 right-0 px-3 text-gray-400 hover:text-white">
+            <i class="fa-solid fa-eye"></i>
+          </button>
+        </div>
+        <p id="caps-note" class="hidden text-[11px] text-amber-400 mt-1.5"><i class="fa-solid fa-arrow-up mr-1"></i>Caps Lock is on</p>
       </div>
 
       <div id="error-box" class="hidden text-xs text-red-400 bg-red-950/40 border border-red-900/60 rounded-lg px-3 py-2">
@@ -177,8 +183,10 @@
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (submitBtn.disabled) return;
       errorBox.classList.add('hidden');
       setLoading(true);
+      let locked = false, keepPassword = false;
       try {
         const res = await fetch('/api/login', {
           method: 'POST',
@@ -195,14 +203,62 @@
           return;
         }
         showError(data.error || 'Sign in failed.');
+        if (res.status === 429) {
+          const m = /(\d+)\s*s/i.exec(data.error || '');
+          const secs = m ? parseInt(m[1], 10) : parseInt(res.headers.get('Retry-After') || '', 10);
+          if (secs > 0) { startCountdown(secs); locked = true; }
+          keepPassword = true;
+        }
       } catch (err) {
         showError('Network error — could not reach the server.');
       } finally {
-        setLoading(false);
-        passwordInput.value = '';
-        passwordInput.focus();
+        if (!locked) setLoading(false);
+        if (!keepPassword) passwordInput.value = '';
+        if (!locked) passwordInput.focus();
       }
     });
+
+    // Live lockout countdown
+    let countdownTimer = null;
+    function startCountdown(secs) {
+      let left = secs;
+      const tick = () => {
+        if (left <= 0) {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
+          setLoading(false);
+          passwordInput.focus();
+          return;
+        }
+        const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, '0');
+        submitLabel.textContent = 'Try again in ' + mm + ':' + ss;
+        left--;
+      };
+      clearInterval(countdownTimer);
+      submitBtn.disabled = true;
+      tick();
+      countdownTimer = setInterval(tick, 1000);
+    }
+
+    // Show/hide password
+    document.getElementById('toggle-pw').addEventListener('click', () => {
+      const show = passwordInput.type === 'password';
+      passwordInput.type = show ? 'text' : 'password';
+      const btn = document.getElementById('toggle-pw');
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      btn.firstElementChild.className = show ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+    });
+
+    // Caps Lock hint
+    const capsNote = document.getElementById('caps-note');
+    function updateCaps(e) {
+      if (typeof e.getModifierState !== 'function') return;
+      capsNote.classList.toggle('hidden', !e.getModifierState('CapsLock'));
+    }
+    passwordInput.addEventListener('keydown', updateCaps);
+    passwordInput.addEventListener('keyup', updateCaps);
+    passwordInput.addEventListener('blur', () => capsNote.classList.add('hidden'));
   </script>
 </body>
 </html>
