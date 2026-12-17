@@ -122,7 +122,7 @@
         <div>
           <label for="username" class="block text-xs font-semibold text-gray-400 mb-1.5">Username</label>
           <input type="text" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" class="w-full bg-dark-bg border border-dark-border rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition-all" placeholder="sam" />
-          <p class="text-[11px] text-gray-500 mt-1">Lowercase letters, digits, - or _. It can't be changed later.</p>
+          <p id="user-hint" class="text-[11px] text-gray-500 mt-1">Lowercase letters, digits, - or _. It can't be changed later.</p>
         </div>
         <div>
           <label for="display" class="block text-xs font-semibold text-gray-400 mb-1.5">Display name</label>
@@ -131,11 +131,19 @@
       </div>
       <div>
         <label for="password" class="block text-xs font-semibold text-gray-400 mb-1.5">Password</label>
-        <input type="password" id="password" autocomplete="new-password" required minlength="8" class="w-full bg-dark-bg border border-dark-border rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition-all" placeholder="At least 8 characters" />
+        <div class="relative">
+          <input type="password" id="password" autocomplete="new-password" required minlength="8" class="w-full bg-dark-bg border border-dark-border rounded-lg pl-3.5 pr-10 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition-all" placeholder="At least 8 characters" />
+          <button type="button" data-toggle="password" aria-label="Show password" aria-pressed="false" class="pw-toggle absolute inset-y-0 right-0 px-3 text-gray-400"><i class="fa-solid fa-eye"></i></button>
+        </div>
+        <p id="pw-hint" class="text-[11px] text-gray-500 mt-1">At least 8 characters.</p>
       </div>
       <div>
         <label for="password2" class="block text-xs font-semibold text-gray-400 mb-1.5">Password again</label>
-        <input type="password" id="password2" autocomplete="new-password" required minlength="8" class="w-full bg-dark-bg border border-dark-border rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition-all" />
+        <div class="relative">
+          <input type="password" id="password2" autocomplete="new-password" required minlength="8" class="w-full bg-dark-bg border border-dark-border rounded-lg pl-3.5 pr-10 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition-all" />
+          <button type="button" data-toggle="password2" aria-label="Show password" aria-pressed="false" class="pw-toggle absolute inset-y-0 right-0 px-3 text-gray-400"><i class="fa-solid fa-eye"></i></button>
+        </div>
+        <p id="match-hint" class="text-[11px] text-gray-500 mt-1"></p>
       </div>
       <div id="error-box" class="hidden text-xs text-red-400 bg-red-950/40 border border-red-900/60 rounded-lg px-3 py-2">
         <i class="fa-solid fa-triangle-exclamation mr-1"></i><span id="error-text"></span>
@@ -156,6 +164,7 @@
     const token = location.pathname.split('/').pop();
     const $ = (id) => document.getElementById(id);
     let kind = 'invite';
+    let resetUser = '';
     function finish(text, link) {
       $('join-form').classList.add('hidden');
       $('message').classList.remove('hidden');
@@ -168,6 +177,7 @@
       if (!r.ok) { $('subtitle').textContent = 'Link not valid'; return finish(d.error || 'This link has expired or was already used.'); }
       kind = d.kind;
       if (kind === 'reset') {
+        resetUser = d.username || '';
         $('subtitle').textContent = 'Set a new password for ' + d.username;
         $('new-fields').classList.add('hidden');
         $('submit-label').textContent = 'Set password';
@@ -175,8 +185,45 @@
         $('subtitle').textContent = d.role === '303' ? "You've been invited to join as a household member" : "You've been invited to join as a guest";
       }
       $('join-form').classList.remove('hidden');
+      validate();
       (kind === 'reset' ? $('password') : $('username')).focus();
     }).catch(() => finish('Could not reach the server. Try again in a moment.'));
+    const USERNAME_RE = /^[a-z][a-z0-9_-]{1,31}$/;
+    const USER_HELP = "Lowercase letters, digits, - or _. It can't be changed later.";
+    function setHint(id, text, state) {
+      const el = $(id);
+      el.textContent = text;
+      el.classList.toggle('text-red-400', state === 'bad');
+      el.classList.toggle('text-green-500', state === 'ok');
+      el.classList.toggle('text-gray-500', !state);
+    }
+    function validate() {
+      let ok = true;
+      if (kind !== 'reset') {
+        const u = $('username').value.toLowerCase().replace(/\s/g, '');
+        if (!u) { setHint('user-hint', USER_HELP); ok = false; }
+        else if (USERNAME_RE.test(u)) setHint('user-hint', 'Username looks good.', 'ok');
+        else { ok = false; setHint('user-hint', 'Use 2–32 characters: lowercase letters, digits, - or _, starting with a letter.', 'bad'); }
+      }
+      const p = $('password').value, p2 = $('password2').value;
+      if (!p) { setHint('pw-hint', 'At least 8 characters.'); ok = false; }
+      else if (p.length < 8) { setHint('pw-hint', p.length + ' of 8 characters. Keep going.', 'bad'); ok = false; }
+      else setHint('pw-hint', 'Long enough.', 'ok');
+      if (!p2) { setHint('match-hint', ''); ok = false; }
+      else if (p !== p2) { setHint('match-hint', "The two passwords don't match.", 'bad'); ok = false; }
+      else if (p.length >= 8) setHint('match-hint', 'Passwords match.', 'ok');
+      else ok = false;
+      $('submit-btn').disabled = !ok;
+    }
+    document.querySelectorAll('.pw-toggle').forEach((b) => b.addEventListener('click', () => {
+      const input = $(b.dataset.toggle), show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      b.setAttribute('aria-pressed', String(show));
+      b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      b.firstElementChild.className = show ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+    }));
+    ['username', 'password', 'password2'].forEach((id) => $(id).addEventListener('input', validate));
+    $('submit-btn').disabled = true;
     $('username').addEventListener('input', (e) => { e.target.value = e.target.value.toLowerCase().replace(/\s/g, ''); });
     $('join-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -193,6 +240,8 @@
         const r = await fetch('/api/invite/' + encodeURIComponent(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { $('submit-btn').disabled = false; return showError(d.error || 'That did not work.'); }
+        const who = kind === 'reset' ? resetUser : d.username;
+        if (who) $('message-link').href = '/login?u=' + encodeURIComponent(who);
         finish(kind === 'reset' ? 'Your password is set. Sign in with it now.' : 'Your account "' + d.username + '" is ready. Sign in to start.', true);
       } catch (err) { $('submit-btn').disabled = false; showError('Could not reach the server. Try again.'); }
     });

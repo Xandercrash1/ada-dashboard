@@ -167,6 +167,15 @@
     const submitBtn = document.getElementById('submit-btn');
     const submitLabel = document.getElementById('submit-label');
 
+    // /login?u=name (from the invite page) prefills the username and focuses the password.
+    (function () {
+      const u = (new URLSearchParams(window.location.search).get('u') || '').toLowerCase();
+      if (/^[a-z][a-z0-9_-]{1,31}$/.test(u)) {
+        document.getElementById('username').value = u;
+        passwordInput.focus();
+      }
+    })();
+
     function showError(msg) {
       errorText.textContent = msg;
       errorBox.classList.remove('hidden');
