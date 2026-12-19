@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;          // = PROJECT_SLUG_RE in server.js / forum.js
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX_ANSWER = 4000, MAX_TEXT = 2000, MAX_ACTIVITY = 60;
+const MAX_JSON_BYTES = 1024 * 1024, MAX_DETAIL = 4000, MAX_SHORT = 100, MAX_TAGS = 10;
 const LOCK_STALE_MS = 10000, LOCK_WAIT_MS = 15000;
 const MAIN_KEYS = ['business', 'report', 'goal', 'month', 'launch', 'gigs', 'board', 'activity', 'orders', 'summary'];
 
@@ -164,8 +165,10 @@ function createDash(root) {
       const out = mutate(state);
       state.version = (state.version || 0) + 1;
       state.savedAt = nowIso();
+      const json = JSON.stringify(state, null, 2);
+      if (Buffer.byteLength(json) > MAX_JSON_BYTES) throw new DashError(413, `The dashboard would be over ${MAX_JSON_BYTES} bytes.`);
       const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+      fs.writeFileSync(tmp, json);
       // keep the last good file as .bak (never overwrite the good .bak with a damaged main file)
       if (!recovered && fs.existsSync(f)) fs.copyFileSync(f, `${f}.bak`);
       fs.renameSync(tmp, f);
@@ -212,6 +215,19 @@ function createDash(root) {
     return t;
   };
 
+  /** Optional free text: trimmed, '' when missing, rejected (400) when longer than max. */
+  const optText = (v, max, name) => {
+    const t = String(v ?? '').trim();
+    if (t.length > max) throw new DashError(400, `${name} is over ${max} characters.`);
+    return t;
+  };
+  const tagList = (tags) => {
+    if (tags === undefined || tags === null) return [];
+    if (!Array.isArray(tags)) throw new DashError(400, 'tags must be a list.');
+    if (tags.length > MAX_TAGS) throw new DashError(400, `At most ${MAX_TAGS} tags.`);
+    return tags.map((x) => optText(x, MAX_SHORT, 'tag')).filter(Boolean);
+  };
+
   function blockFields({ until, after, to }) {
     const f = {};
     if (until) {
@@ -244,7 +260,7 @@ function createDash(root) {
     },
     status(slug, { task, detail, session } = {}) {
       return update(slug, (s) => {
-        s.claude = task ? { active: true, task: text(task, 'task'), detail: detail || '', session: session || '', since: nowIso() } : { active: false };
+        s.claude = task ? { active: true, task: text(task, 'task'), detail: optText(detail, MAX_DETAIL, 'detail'), session: optText(session, MAX_SHORT, 'session'), since: nowIso() } : { active: false };
         return s.claude;
       });
     },
@@ -260,7 +276,7 @@ function createDash(root) {
     ask(slug, { q, kind, context }) {
       if (kind && kind !== 'yesno' && kind !== 'text') throw new DashError(400, 'kind is yesno or text.');
       return update(slug, (s) => {
-        const item = { id: newId('q'), q: text(q, 'question'), kind: kind || 'text', context: context || '', createdAt: nowIso(), answer: null, answeredAt: null };
+        const item = { id: newId('q'), q: text(q, 'question'), kind: kind || 'text', context: optText(context, MAX_DETAIL, 'context'), createdAt: nowIso(), answer: null, answeredAt: null };
         s.queries.push(item);
         return item;
       });
@@ -273,7 +289,7 @@ function createDash(root) {
     addTodo(slug, { t, detail }) {
       return update(slug, (s) => {
         const order = s.checklist.reduce((m, c) => Math.max(m, c.order || 0), 0) + 1;
-        const item = { id: newId('c'), t: text(t, 'item'), detail: detail || '', order, done: false, doneAt: null };
+        const item = { id: newId('c'), t: text(t, 'item'), detail: optText(detail, MAX_DETAIL, 'detail'), order, done: false, doneAt: null };
         s.checklist.push(item);
         return item;
       });
@@ -293,7 +309,7 @@ function createDash(root) {
       if (!LANES.includes(L)) throw new DashError(400, `lane is ${LANES.join(', ')}.`);
       return update(slug, (s) => {
         const b = s.main.board = s.main.board || { todo: [], doing: [], done: [] };
-        const item = { id: newId('t'), t: text(t, 'task'), who: who === 'alex' ? 'alex' : 'ada', tags: tags || [] };
+        const item = { id: newId('t'), t: text(t, 'task'), who: who === 'alex' ? 'alex' : 'ada', tags: tagList(tags) };
         if (L === 'blocked') Object.assign(item, blockFields({ until, after, to }));
         (b[L] = b[L] || []).push(item);
         stamp(s, by);

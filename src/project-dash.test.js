@@ -4,9 +4,17 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createDash } = require('./project-dash');
+const { createDash, DashError } = require('./project-dash');
 
 const tmpRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pdash-'));
+
+function setup() {
+  const root = tmpRoot();
+  const d = createDash(root);
+  d.init('demo', 'test');
+  return { d, file: path.join(root, 'demo.json') };
+}
+const status = (fn) => { try { fn(); } catch (e) { return e instanceof DashError ? e.status : 'other'; } return null; };
 
 test('corrupt main file falls back to .bak and next update repairs it', () => {
   const root = tmpRoot();
@@ -40,4 +48,30 @@ test('old tmp files are removed on startup', () => {
   createDash(root);
   assert.ok(!fs.existsSync(old));
   assert.ok(fs.existsSync(fresh));
+});
+
+test('oversized detail/context/session/tags are rejected with 400', () => {
+  const { d } = setup();
+  const big = 'x'.repeat(5000);
+  assert.strictEqual(status(() => d.ask('demo', { q: 'hi', context: big })), 400);
+  assert.strictEqual(status(() => d.addTodo('demo', { t: 'a', detail: big })), 400);
+  assert.strictEqual(status(() => d.status('demo', { task: 'a', detail: big })), 400);
+  assert.strictEqual(status(() => d.status('demo', { task: 'a', session: big })), 400);
+  assert.strictEqual(status(() => d.addTask('demo', { t: 'a', tags: Array(11).fill('t') })), 400);
+  assert.strictEqual(status(() => d.addTask('demo', { t: 'a', tags: [big] })), 400);
+});
+
+test('normal inputs behave as before', () => {
+  const { d } = setup();
+  assert.strictEqual(d.ask('demo', { q: 'hi' }).context, '');
+  assert.strictEqual(d.addTodo('demo', { t: 'a', detail: ' ok ' }).detail, 'ok');
+  assert.strictEqual(d.addTask('demo', { t: 'a', who: 'alex', tags: ['x', 'y'] }).who, 'alex');
+  assert.strictEqual(d.addTask('demo', { t: 'a' }).who, 'ada');
+});
+
+test('a huge setMain payload is rejected with 413 and the file is unchanged', () => {
+  const { d, file } = setup();
+  const before = fs.readFileSync(file, 'utf8');
+  assert.strictEqual(status(() => d.setMain('demo', 'summary', 'x'.repeat(2 * 1024 * 1024), 'test')), 413);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
 });
