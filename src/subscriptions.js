@@ -239,12 +239,22 @@ const r2 = n => Math.round(n * 100) / 100;
 const hasPrice = s => s.price != null && Number.isFinite(Number(s.price));
 const NOTE = 'Subscription consolidation: dashboard → Subscriptions page.';
 
-function computeTotals(subs, settings = getSettings()) {
+function computeTotals(subs, settings = getSettings(), today = todoEngine.todayString()) {
   const onCardMonthly = r2(computeTotal(subs).items.reduce((a, s) => a + Number(s.price), 0));
+  // On-card yearly renewals in the next 30 days; flagged when bigger than the buffer or when they push the card past the cap.
+  const horizon = todoEngine.addDays(today, 30);
+  const upcomingYearlyOnCard = subs
+    .filter(s => s.status !== 'cancelled' && !s.toFind && s.onCard && s.cycle === 'yearly' && hasPrice(s) && validDay(s.renewsOn) && s.renewsOn >= today && s.renewsOn <= horizon)
+    .map(s => {
+      const price = Number(s.price);
+      const reason = price > BUFFER ? 'buffer' : (onCardMonthly + price > settings.cap ? 'cap' : null);
+      return { id: s.id, name: s.name, price, renewsOn: s.renewsOn, flagged: !!reason, reason };
+    })
+    .sort((a, b) => (a.renewsOn < b.renewsOn ? -1 : a.renewsOn > b.renewsOn ? 1 : 0));
   const off = subs.filter(s => s.status !== 'cancelled' && !s.toFind && !s.onCard && hasPrice(s));
   const notMovedMonthly = r2(off.filter(s => s.cycle === 'monthly').reduce((a, s) => a + Number(s.price), 0));
   const notMovedYearly = r2(off.filter(s => s.cycle === 'yearly').reduce((a, s) => a + Number(s.price), 0));
-  return { onCardMonthly, autopay: r2(onCardMonthly + BUFFER + MIN_PAYMENT), notMovedMonthly, notMovedYearly, cap: settings.cap, cardArrival: settings.cardArrival };
+  return { onCardMonthly, autopay: r2(onCardMonthly + BUFFER + MIN_PAYMENT), notMovedMonthly, notMovedYearly, cap: settings.cap, cardArrival: settings.cardArrival, upcomingYearlyOnCard };
 }
 
 /** renewsOn: '' / null / undefined -> null; a real YYYY-MM-DD -> itself; anything else pushes an error. */

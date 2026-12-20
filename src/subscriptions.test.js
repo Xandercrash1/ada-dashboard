@@ -98,7 +98,22 @@ check('create: id slug unique', subs.planCreate([{ id: 'mystery' }], [], { name:
 
 const tl = [row('a', 10, 'monthly', true), row('b', 5.5, 'monthly', true), row('c', 120, 'yearly', true), row('d', 18.98, 'monthly', false), row('e', 60, 'yearly', false), row('f', null, 'monthly', false)];
 check('totals: math', subs.computeTotals(tl, { cardArrival: '2026-12-09', cap: 300 }),
-  { onCardMonthly: 15.5, autopay: 55.5, notMovedMonthly: 18.98, notMovedYearly: 60, cap: 300, cardArrival: '2026-12-09' });
+  { onCardMonthly: 15.5, autopay: 55.5, notMovedMonthly: 18.98, notMovedYearly: 60, cap: 300, cardArrival: '2026-12-09', upcomingYearlyOnCard: [] });
+
+// upcoming yearly renewals on the card
+{
+  const st = { cardArrival: '2026-12-09', cap: 300 };
+  const yr = (id, price, renewsOn, extra) => ({ ...row(id, price, 'yearly', true), renewsOn, ...extra });
+  const up = rs => subs.computeTotals(rs, st, TODAY).upcomingYearlyOnCard;
+  const soon = up([yr('adobe', 120, '2026-12-04')]);
+  check('upcoming yearly: $120 in 10 days is flagged for the buffer', [soon.length, soon[0].flagged, soon[0].reason], [1, true, 'buffer']);
+  check('upcoming yearly: 90 days away is not listed', up([yr('adobe', 120, '2027-02-22')]), []);
+  check('upcoming yearly: $5 is listed but not flagged', up([yr('small', 5, '2026-12-04')]).map(u => u.flagged), [false]);
+  check('upcoming yearly: cancelled row is ignored', up([yr('adobe', 120, '2026-12-04', { status: 'cancelled' })]), []);
+  check('upcoming yearly: off the card is ignored', up([{ ...yr('adobe', 120, '2026-12-04'), onCard: false }]), []);
+  const capped = subs.computeTotals([row('m', 297, 'monthly', true), yr('small', 5, '2026-12-04')], st, TODAY).upcomingYearlyOnCard;
+  check('upcoming yearly: small renewal that pushes past the cap is flagged', [capped[0].flagged, capped[0].reason], [true, 'cap']);
+}
 check('totals: empty', subs.computeTotals([]).autopay, 40);
 
 // --- on-card route (markOnCard) against a temp data dir, plus the shared completion ---
