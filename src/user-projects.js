@@ -15,7 +15,7 @@ const { execFile } = require('child_process');
 const sanitizeHtml = require('sanitize-html');
 const sharing = require('./sharing');
 
-const SITE_MODEL = 'claude-sonnet-5-5';   // Haiku's sites were mostly placeholders in a side-by-side test, 2026-11-04
+const SITE_MODEL = 'sonnet';   // CLI alias: newest Sonnet (2026-12-23).   // Haiku's sites were mostly placeholders in a side-by-side test, 2026-11-04
 const SITE_TIMEOUT_MS = 300000;
 const MAX_RUNNING = 2;
 const MAX_SITE_BYTES = 1024 * 1024;

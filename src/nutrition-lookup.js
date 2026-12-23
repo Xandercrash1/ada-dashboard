@@ -9,7 +9,7 @@
 const os = require('os');
 const { execFile } = require('child_process');
 
-const LOOKUP_MODEL = 'claude-sonnet-5-5';
+const LOOKUP_MODEL = 'sonnet';   // CLI alias: newest Sonnet (Alex, 2026-12-23)
 const LOOKUP_TIMEOUT_MS = 120 * 1000;
 const NAME_MAX = 60;
 const DAILY_CAP = 30;

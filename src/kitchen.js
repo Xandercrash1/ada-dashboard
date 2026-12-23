@@ -24,7 +24,7 @@ const { today: easternToday } = require('./ai-limits');
 const R = require('./kitchen-rules');
 
 const VERSION = '0.1.1';   // alpha (Alex, 2026-11-24): 0.1 first release, 0.1.1 round-1 feedback, beta is 0.2
-const MODEL = 'claude-sonnet-5-5';
+const MODEL = 'sonnet';   // CLI alias: newest Sonnet (Alex, 2026-12-23)
 const TIMEOUT_MS = 120000;
 const USER_RE = /^[a-z][a-z0-9_-]{1,31}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;

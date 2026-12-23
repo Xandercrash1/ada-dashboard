@@ -379,27 +379,27 @@ const MODEL_REGISTRY = [
   },
   {
     id: 'claude-heavy', label: 'Fable (Claude Code)',
-    engine: 'claude', apiModel: 'claude-fable-5',
+    engine: 'claude', apiModel: 'fable',   // CLI alias: always the newest Fable (Alex, 2026-12-23)
     tier: 'balanced', default: false,
-    description: 'Full Claude Code CLI in auto mode, pinned to Claude Fable 5 (Anthropic\'s most capable model). Slower, most capable.'
+    description: 'Full Claude Code CLI in auto mode, always the newest Claude Fable release (Anthropic\'s most capable model). Slower, most capable.'
   },
   {
     id: 'claude-haiku', label: 'Claude Haiku',
-    engine: 'claude', apiModel: 'claude-haiku-4-5-20251001',
+    engine: 'claude', apiModel: 'haiku',   // CLI alias: always the newest Haiku
     tier: 'fast', default: false,
-    description: 'Fast, lightweight Claude model.'
+    description: 'Fast, lightweight Claude model (always the newest Haiku).'
   },
   {
     id: 'claude-sonnet', label: 'Claude Sonnet',
-    engine: 'claude', apiModel: 'claude-sonnet-5',
+    engine: 'claude', apiModel: 'sonnet',   // CLI alias: always the newest Sonnet
     tier: 'balanced', default: false,
-    description: 'Balanced Claude model — capable and reasonably fast.'
+    description: 'Balanced Claude model — capable and reasonably fast (always the newest Sonnet).'
   },
   {
-    id: 'claude-opus', label: 'Claude Opus 4.8',
-    engine: 'claude', apiModel: 'claude-opus-4-8',
+    id: 'claude-opus', label: 'Claude Opus',
+    engine: 'claude', apiModel: 'opus',   // CLI alias: always the newest Opus
     tier: 'deep', default: false,
-    description: 'Anthropic\'s most capable Opus-tier model. Slower, best for hard questions and system architecture.'
+    description: 'Anthropic\'s most capable Opus-tier model, always the newest release. Slower, best for hard questions and system architecture.'
   }
 ];
 
@@ -4603,7 +4603,7 @@ const isAlexAdminReq = (req) => isAdminReq(req) && (!req.user || req.user.userna
 require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq }).mount(app);
 // "Talk it over" on that card (fb-1798005618388): Sonnet through the Claude CLI with NO tools, MCP, settings or
 // saved session; one turn per call, the server resends the transcript. Only Alex's Save changes the ticket.
-const TALK_MODEL = 'claude-sonnet-5-5';
+const TALK_MODEL = 'sonnet';   // CLI alias: newest Sonnet
 function runTalkModel({ system, prompt }) {
   const ctrl = {};
   const args = ['-p', prompt, '--model', TALK_MODEL, '--system-prompt', system, '--tools', '', '--strict-mcp-config', '--setting-sources', '',

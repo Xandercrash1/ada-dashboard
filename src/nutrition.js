@@ -19,7 +19,7 @@ const safety = require('./nutrition-safety');
 const webLookup = require('./nutrition-lookup');
 const VERSION = '1.0.2';
 
-const COACH_MODEL = 'claude-sonnet-5-5';
+const COACH_MODEL = 'sonnet';   // CLI alias: newest Sonnet (Alex, 2026-12-23)
 const COACH_TIMEOUT_MS = 180 * 1000;
 const USER_RE = /^[a-z][a-z0-9_-]{1,31}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
