@@ -51,6 +51,10 @@ test('validation rejects bad input', () => {
 });
 
 // ---- API
+// Every test server is closed when the file ends, even after a failed assertion skipped a test's own close(),
+// so a failure can never leave the run hanging on an open server.
+const servers = new Set();
+test.after(() => { for (const s of servers) { s.closeAllConnections(); if (s.listening) s.close(); } });
 function setup(opts = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nut-'));
   const limits = aiLimits.create({ dataDir });
@@ -65,6 +69,7 @@ function setup(opts = {}) {
   n.mount(app, { ownerName: (req) => req.user.username });
   return new Promise((ok) => {
     const server = app.listen(0, '127.0.0.1', () => {
+      servers.add(server);
       const base = `http://127.0.0.1:${server.address().port}`;
       const call = async (user, role, method, url, body) => {
         const r = await fetch(base + '/api/nutrition' + url, { method, headers: { 'Content-Type': 'application/json', 'x-user': user, 'x-role': role }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -342,7 +347,10 @@ test('model output: json extraction, strict adjustment check, unknown keys ignor
 });
 
 const profileBody = { units: 'imperial', age: 34, sex: 'female', heightCm: 168, weightKg: 80, activity: 'light' };
-const setupBody = (extra = {}) => ({ profile: profileBody, goals: [{ type: 'lose_weight', title: 'Lose 8 kg', target: 72, deadline: '2027-03-01' }, { type: 'strength' }], answers: { goalsText: 'lose weight, get stronger', experience: 'intermediate', daysPerWeek: 3, minutes: 45, equipment: 'gym', limits: 'sore left shoulder', routine: 'Lift Mon/Wed, 20 min walk daily', diet: 'about 2000 kcal, no plan' }, ...extra });
+// The deadline is 20 weeks from today (0.4 kg a week, well under the 0.8 kg cap), so it never expires the way the
+// old fixed '2027-03-01' did on 2026-12-22. Tests with a fixed earlier clock only see an even slower pace.
+const goalDeadline = () => nutrition.addDays(aiLimits.today(), 140);
+const setupBody = (extra = {}) => ({ profile: profileBody, goals: [{ type: 'lose_weight', title: 'Lose 8 kg', target: 72, deadline: goalDeadline() }, { type: 'strength' }], answers: { goalsText: 'lose weight, get stronger', experience: 'intermediate', daysPerWeek: 3, minutes: 45, equipment: 'gym', limits: 'sore left shoulder', routine: 'Lift Mon/Wed, 20 min walk daily', diet: 'about 2000 kcal, no plan' }, ...extra });
 const jsonPlan = (kcal = 1900) => JSON.stringify({ explanation: 'Kept your Mon/Wed lifting and added one walk. Calories slightly lower for steady loss.', targets: { calories: kcal, protein: 130, fat: 60, fiber: 28, reason: 'steady loss' }, workout_plan: goodPlan() });
 async function finish(t, user, role) { for (let i = 0; i < 80; i++) { const s = (await t.call(user, role, 'GET', '/coach/status')).json; if (s.state !== 'running') return s; await new Promise((r) => setTimeout(r, 15)); } }
 const aiBy = (map) => async (x) => { x.__seen = true; const f = map[x.kind]; return typeof f === 'function' ? f(x) : f; };
