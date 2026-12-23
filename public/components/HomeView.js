@@ -318,8 +318,26 @@ class HomeView extends HTMLElement {
     try { r = await fetch('/api/loop/build-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticketId: t.id }) }); j = await r.json().catch(() => null); } catch (e) { /* below */ }
     if (!r || !r.ok) { this.showBuild(`Approved. The build didn't start: ${(j && j.error) || 'no answer from the server'} The nightly builder will take it.`); return; }
     this.buildWatch = t.id;
+    if (j && j.queued) { this.showQueued(t.title, j.position); this.buildTimer = setTimeout(() => this.pollBuild(true), 5000); return; }   // behind a running build (fb-1798047401653)
     this.showBuild(`Building “${t.title}”…`);
     clearTimeout(this.buildTimer); this.buildTimer = setTimeout(() => this.pollBuild(true), 3000);
+  }
+  // "Queued (#N)" with a Cancel button; the button is made once and sits right after the status line.
+  showQueued(title, position) {
+    this.showBuild(`Queued (#${position}): “${title}” starts when the build ahead of it finishes.`);
+    if (!this.r.pbuild) return;
+    if (!this.cancelBtn) {
+      const b = el('button', 'h-apart', 'Cancel'); b.type = 'button';
+      b.onclick = async () => {
+        b.disabled = true;
+        try { await fetch('/api/loop/build-now/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticketId: this.buildWatch }) }); } catch (e) { /* the poll shows the truth */ }
+        b.disabled = false;
+        this.pollBuild(true);
+      };
+      this.cancelBtn = b;
+    }
+    if (this.r.pbuild.parentNode && this.cancelBtn.parentNode !== this.r.pbuild.parentNode) this.r.pbuild.after(this.cancelBtn);
+    this.cancelBtn.hidden = false;
   }
   async pollBuild(watching) {
     let j = null;
@@ -327,9 +345,14 @@ class HomeView extends HTMLElement {
     clearTimeout(this.buildTimer);
     if (!j) { if (watching) this.buildTimer = setTimeout(() => this.pollBuild(true), 10000); return; }
     const b = j.status || {};
+    const qi = this.buildWatch && (j.queue || []).find(i => i.ticket === this.buildWatch);
+    if (qi) { this.showQueued(qi.title || 'this ticket', qi.position); this.buildTimer = setTimeout(() => this.pollBuild(true), 5000); return; }
+    if (this.cancelBtn) this.cancelBtn.hidden = true;
     if (j.running) {
-      this.buildWatch = b.ticket;
-      this.showBuild(`Building… ${b.message ? String(b.message).replace(/^(Building|Starting the build of) /, '') : ''}`.trim());
+      if (!this.buildWatch || b.ticket === this.buildWatch) {
+        this.buildWatch = b.ticket;
+        this.showBuild(`Building… ${b.message ? String(b.message).replace(/^(Building|Starting the build of) /, '') : ''}`.trim());
+      }
       this.buildTimer = setTimeout(() => this.pollBuild(true), 5000);
       return;
     }
