@@ -65,7 +65,14 @@ ada-home .h-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8
 ada-home .h-pill { font-size: .875rem; font-weight: 600; color: var(--h-ok); }
 ada-home .h-pill.warn { color: var(--h-warn); }
 ada-home .h-status .h-link { margin-left: auto; }
-ada-home button:focus-visible, ada-home input:focus-visible { outline: 3px solid var(--h-link); outline-offset: 2px; }
+ada-home .h-dec { display: grid; gap: 8px; width: 100%; min-width: 0; padding-block: 12px; }
+ada-home .h-dec textarea { box-sizing: border-box; width: 100%; min-height: 88px; padding: 10px; border: 1px solid var(--h-line); border-radius: 8px; background: var(--h-surface); color: inherit; font: inherit; resize: vertical; }
+ada-home .h-dec .h-actions button { min-height: 48px; }
+@media (max-width: 759px) { ada-home .h-dec .h-actions button { flex: 1 1 100%; } }
+ada-home .h-dec-in { animation: h-dec-in .25s ease-out; }
+@keyframes h-dec-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { ada-home .h-dec-in { animation: none; } }
+ada-home button:focus-visible, ada-home input:focus-visible, ada-home textarea:focus-visible { outline: 3px solid var(--h-link); outline-offset: 2px; }
 `;
 
 function el(tag, cls, text) {
@@ -99,6 +106,10 @@ class HomeView extends HTMLElement {
       <section aria-labelledby="h-props" data-r="props" hidden><h2 id="h-props">Proposals</h2>
         <p class="h-sum" data-r="psum"></p>
         <ul class="h-rows" data-r="prows"></ul>
+      </section>
+      <section aria-labelledby="h-dec" data-r="dec" hidden><h2 id="h-dec" data-r="dhead">Needs your decision</h2>
+        <p class="h-sum" data-r="dsum" aria-live="polite"></p>
+        <ul class="h-rows" data-r="drows"></ul>
       </section>
       <section aria-labelledby="h-od" data-r="od" hidden><h2 id="h-od">Oldest overdue task</h2>
         <p class="h-sum" data-r="odname"></p>
@@ -214,6 +225,7 @@ class HomeView extends HTMLElement {
     this.loadEvents();   // the server returns only events shared with this account
     if (this.isAdmin) this.loadAdmin();
     if (this.isAdmin) this.loadProposals();
+    if (this.isAdmin) this.loadDecisions();
     if (this.isAdmin && this.me.username === 'alex') this.loadOverdue();
   }
 
@@ -262,6 +274,101 @@ class HomeView extends HTMLElement {
       box.append(name, why, full, acts); li.append(box);
       return li;
     }));
+  }
+
+  // Needs your decision (fb-1797922119762, Alex 2026-12-22): open tickets waiting on Alex, answered in a text box.
+  // Oldest first, 1 at a time on a phone and 5 on a desktop; an answer can be edited for a minute. The server
+  // refuses every account but the admin's, so this is only drawn for admins. "see me" sends it to the VPS PM's chat.
+  async loadDecisions() {
+    let d = null;
+    try { d = await getJson('/api/decisions'); } catch (e) { /* below */ }
+    if (!this.decPhone) {
+      this.decPhone = window.matchMedia('(max-width: 759px)');
+      this.decPhone.addEventListener('change', () => this.drawDecisions());
+      this.decRecent = new Map();
+      this.decDrafts = new Map();   // text typed but not sent survives a redraw (another row answered, the screen turned)
+    }
+    if (!d || !Array.isArray(d.items)) {
+      this.r.dec.hidden = false;
+      this.r.dsum.textContent = 'Couldn’t load the questions';
+      this.r.drows.replaceChildren();
+      return;
+    }
+    this.decisions = d.items;
+    for (const x of d.recent || []) if (!this.decRecent.has(x.id)) this.decRecent.set(x.id, x);
+    this.drawDecisions();
+  }
+
+  drawDecisions(fresh) {
+    const now = Date.now();
+    for (const [id, x] of this.decRecent) if (Date.parse(x.editableUntil) <= now) this.decRecent.delete(id);
+    const items = this.decisions || [], recent = [...this.decRecent.values()];
+    this.r.dec.hidden = !items.length && !recent.length;
+    if (this.r.dec.hidden) return;
+    const shown = items.slice(0, this.decPhone.matches ? 1 : 5), more = items.length - shown.length;
+    this.r.dhead.textContent = `Needs your decision (${items.length})`;
+    this.r.dsum.textContent = !items.length ? 'All answered' : (items.length === 1 ? '1 question waiting' : `${items.length} questions waiting`) + (more ? ` · ${more} more waiting` : '');
+    clearTimeout(this.decTimer);
+    // While an answer is being edited, the expiry redraw waits rather than wiping the box.
+    const later = () => (this.r.drows.contains(document.activeElement) && document.activeElement.dataset.edit !== undefined ? (this.decTimer = setTimeout(later, 1000)) : this.drawDecisions());
+    if (recent.length) this.decTimer = setTimeout(later, Math.max(500, Math.min(...recent.map(x => Date.parse(x.editableUntil))) - now + 50));
+    this.r.drows.replaceChildren(...recent.map(x => this.decSentRow(x)), ...shown.map(t => this.decRow(t, t.id === fresh)));
+  }
+
+  decRow(t, slide) {
+    const li = el('li', slide ? 'h-dec-in' : ''), box = el('div', 'h-dec');
+    const id = 'h-dec-' + t.id;
+    const title = el('p', 'h-notice-title', t.title), q = el('p', 'h-note', t.question || '');
+    const label = el('label', '', 'Your answer'); label.htmlFor = id; label.className = 'h-note';
+    const text = el('textarea'); text.id = id; text.maxLength = 2000; text.rows = 3; text.placeholder = 'Type your answer, or “see me” to talk it over';
+    text.value = this.decDrafts.get(t.id) || ''; text.oninput = () => this.decDrafts.set(t.id, text.value);
+    const err = el('p', 'h-note', ''); err.setAttribute('role', 'alert'); err.hidden = true;
+    const acts = el('div', 'h-actions'), go = el('button', 'go', 'Submit'); go.type = 'button';
+    go.onclick = async () => {
+      const answer = text.value.trim();
+      if (!answer) { err.textContent = 'Type an answer first.'; err.hidden = false; text.focus(); return; }
+      go.disabled = true; err.hidden = true;
+      let r = null, j = null;
+      try { r = await fetch(`/api/decisions/${encodeURIComponent(t.id)}/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) }); j = await r.json().catch(() => null); } catch (e) { /* below */ }
+      if (r && r.ok) {
+        this.decisions = (this.decisions || []).filter(x => x.id !== t.id); this.decDrafts.delete(t.id);
+        this.decRecent.set(t.id, { id: t.id, title: t.title, answer, editableUntil: j.editableUntil });
+        const next = this.decisions[(this.decPhone.matches ? 1 : 5) - 1];
+        this.drawDecisions(next && next.id);
+      } else if (r && r.status === 409) { this.loadDecisions(); }
+      else { go.disabled = false; err.textContent = (j && j.error) || 'That didn’t save. Try again.'; err.hidden = false; }
+    };
+    acts.append(go);
+    box.append(title, q, label, text, err, acts); li.append(box);
+    return li;
+  }
+
+  // Just answered: what was sent, and an Edit button until the minute is up (the server locks it then too).
+  decSentRow(x) {
+    const li = el('li'), box = el('div', 'h-dec');
+    const title = el('p', 'h-notice-title', x.title), sent = el('p', 'h-note', `Sent: ${x.answer}`);
+    const err = el('p', 'h-note', ''); err.setAttribute('role', 'alert'); err.hidden = true;
+    const acts = el('div', 'h-actions'), edit = el('button', '', 'Edit'); edit.type = 'button';
+    edit.onclick = () => {
+      const text = el('textarea'); text.maxLength = 2000; text.rows = 3; text.value = x.answer; text.dataset.edit = ''; text.setAttribute('aria-label', 'Edit your answer');
+      const save = el('button', 'go', 'Save'), cancel = el('button', '', 'Cancel'); save.type = 'button'; cancel.type = 'button';
+      cancel.onclick = () => this.drawDecisions();
+      save.onclick = async () => {
+        const answer = text.value.trim();
+        if (!answer) { err.textContent = 'Type an answer first.'; err.hidden = false; return; }
+        save.disabled = true;
+        let r = null, j = null;
+        try { r = await fetch(`/api/decisions/${encodeURIComponent(x.id)}/answer`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) }); j = await r.json().catch(() => null); } catch (e) { /* below */ }
+        if (r && r.ok) { x.answer = answer; this.drawDecisions(); return; }
+        if (r && r.status === 409) this.decRecent.delete(x.id);
+        save.disabled = r && r.status === 409;
+        err.textContent = (j && j.error) || 'That didn’t save. Try again.'; err.hidden = false;
+      };
+      sent.replaceWith(text); acts.replaceChildren(save, cancel); text.focus();
+    };
+    acts.append(edit);
+    box.append(title, sent, err, acts); li.append(box);
+    return li;
   }
 
   // Oldest overdue task (Alex only, 2026-11-27): shown from 08:00 Eastern until he defers or deletes it that day.

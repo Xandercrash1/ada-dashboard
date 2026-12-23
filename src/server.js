@@ -4597,6 +4597,9 @@ const ticketTasks = require('./ticket-tasks').create({ tickets, store: todoStore
 function syncTicketTasks() { try { return ticketTasks.sync(); } catch (e) { console.error('[tickets] task sync failed (the worker tries again):', e.message); return null; } }
 // Self-improvement loop: proposals, ready-to-deploy tasks, status and the kill switch (src/loop.js).
 const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, sync: syncTicketTasks });
+// Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
+// Alex's own admin account only (Alex, 2026-12-23): admin role AND username alex; no user = the loopback "system" admin, as for the overdue card.
+require('./decisions').create({ tickets, isAdminReq: (req) => isAdminReq(req) && (!req.user || req.user.username === 'alex' || req.user.username === 'system') }).mount(app);
 function completeTaskLocked(tasks, task, opts) { return automation.completeLocked(tasks, task, opts).body.completedEntry; }
 // The worker: retries queued jobs and persists repeating-task roll-forward, once a minute and at start-up.
 function automationTick() {

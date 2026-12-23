@@ -1,0 +1,152 @@
+// Tests for decisions.js, the Home "Needs your decision" card (fb-1797922119762). Run: node --test src/decisions.test.js
+// Each test gets its own temp ticket store; the role comes from an x-role header, and the clock is a variable.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const express = require('express');
+const T = require('./ticket-store');
+const D = require('./decisions');
+
+const servers = new Set();
+test.after(() => { for (const s of servers) { s.closeAllConnections(); if (s.listening) s.close(); } });
+
+async function harness() {
+  const tickets = T.open(fs.mkdtempSync(path.join(os.tmpdir(), 'dec-')));
+  let now = Date.parse('2026-12-23T05:00:00Z');
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { const r = req.get('x-role'); req.user = { username: r === 'admin' ? 'alex' : 'amy', role: r || '303' }; next(); });
+  D.create({ tickets, isAdminReq: (req) => req.user.role === 'admin', clock: () => new Date(now) }).mount(app);
+  const server = await new Promise((ok) => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
+  servers.add(server);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, url, body, role = 'admin') => {
+    const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', 'x-role': role }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, json: await r.json().catch(() => null) };
+  };
+  const add = (f) => tickets.mutate((items) => { const t = { status: 'new', createdAt: new Date(now).toISOString(), ...f }; items.push(t); return t; });
+  const get = (id) => tickets.read().find((t) => t.id === id);
+  return { tickets, call, add, get, tick: (ms) => { now += ms; } };
+}
+
+test('only the admin account sees or uses it: every route answers 403 for others and changes nothing', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-1', type: 'feature', title: 'Pick a colour', needsAlex: true, stage: 'approved', notes: '[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?' });
+  const before = JSON.stringify(h.tickets.read());
+  for (const role of ['303', 'guest', 'pages']) {
+    assert.strictEqual((await h.call('GET', '/api/decisions', undefined, role)).status, 403, role);
+    assert.strictEqual((await h.call('POST', '/api/decisions/fb-1/answer', { answer: 'red' }, role)).status, 403, role);
+    assert.strictEqual((await h.call('PATCH', '/api/decisions/fb-1/answer', { answer: 'blue' }, role)).status, 403, role);
+  }
+  assert.strictEqual(JSON.stringify(h.tickets.read()), before, 'nothing written by a refused call');
+  // and once the admin has answered, a non-admin still can't edit it inside the minute
+  assert.strictEqual((await h.call('POST', '/api/decisions/fb-1/answer', { answer: 'red' })).status, 200);
+  assert.strictEqual((await h.call('PATCH', '/api/decisions/fb-1/answer', { answer: 'blue' }, '303')).status, 403);
+  assert.match(h.get('fb-1').notes, /\[alex\] [^\n]*: red$/);
+});
+
+test('the list: open tickets that need Alex, oldest first, with the question they wait on', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-new', type: 'bug', title: 'Newer', needsAlex: true, createdAt: '2026-12-22T10:00:00Z', notes: '[pm] 2026-12-22 05:00 (part of it): Alex, should the button say Save or Done?\n[pm] 2026-12-22 05:01: noted' });
+  h.add({ id: 'fb-old', type: 'feature', title: 'Older', needsAlex: true, createdAt: '2026-12-20T10:00:00Z', body: 'Body line one\nmore', notes: null });
+  h.add({ id: 'fb-closed', type: 'bug', title: 'Closed', needsAlex: true, status: 'done', createdAt: '2026-12-19T10:00:00Z' });
+  h.add({ id: 'fb-quiet', type: 'bug', title: 'Not flagged', createdAt: '2026-12-18T10:00:00Z' });
+  const r = await h.call('GET', '/api/decisions');
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.json.items.map((t) => t.id), ['fb-old', 'fb-new']);
+  assert.strictEqual(r.json.items[0].question, 'Body line one', 'no loop or pm note: the body\'s first line');
+  assert.strictEqual(r.json.items[1].question, 'Alex, should the button say Save or Done?', 'the last note that asks him, prefix dropped');
+  assert.deepStrictEqual(r.json.recent, []);
+  const long = await harness();
+  long.add({ id: 'fb-l', type: 'bug', title: 'L', needsAlex: true, notes: '[loop] 2026-12-22T23:08: the builder needs Alex: ' + 'x'.repeat(400) });
+  assert.ok((await long.call('GET', '/api/decisions')).json.items[0].question.length <= 280, 'shortened');
+});
+
+test('submit writes the note, clears the flag and hands it back: builder questions keep their stage, others go to pm', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-b', type: 'feature', title: 'Builder asked', needsAlex: true, stage: 'approved', notes: '[pm] 2026-12-22 01:00: approved\n[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?' });
+  h.add({ id: 'fb-bug', type: 'bug', title: 'Bug, builder asked', needsAlex: true, notes: '[loop] 2026-12-22T23:08: the builder needs Alex: which file?' });
+  h.add({ id: 'fb-p', type: 'chore', title: 'PM asked', needsAlex: true, stage: 'failed', notes: '[pm] 2026-12-22 01:00: Alex, keep the old page?' });
+  const b = await h.call('POST', '/api/decisions/fb-b/answer', { answer: '  Blue,\nplease  ' });
+  assert.strictEqual(b.status, 200); assert.strictEqual(b.json.stage, 'approved');
+  assert.strictEqual(b.json.editableUntil, '2026-12-23T05:01:00.000Z');
+  const tb = h.get('fb-b');
+  assert.strictEqual(tb.needsAlex, false); assert.strictEqual(tb.stage, 'approved');
+  assert.strictEqual(tb.notes.split('\n').at(-1), '[alex] 2026-12-23 00:00: Blue, / please', 'Eastern time; one line');
+  assert.ok(tb.notes.startsWith('[pm] 2026-12-22 01:00: approved\n'), 'earlier notes kept');
+  assert.strictEqual(tb.updatedAt, '2026-12-23T05:00:00.000Z');
+  await h.call('POST', '/api/decisions/fb-bug/answer', { answer: 'server.js' });
+  assert.strictEqual(h.get('fb-bug').stage, undefined, 'a bug with no stage stays in the builder\'s queue');
+  assert.strictEqual(h.get('fb-bug').needsAlex, false);
+  await h.call('POST', '/api/decisions/fb-p/answer', { answer: 'Yes, keep it' });
+  assert.strictEqual(h.get('fb-p').stage, 'pm'); assert.strictEqual(h.get('fb-p').needsAlex, false);
+  assert.strictEqual(h.get('fb-p').status, 'new', 'never closed by an answer');
+  const list = (await h.call('GET', '/api/decisions')).json;
+  assert.deepStrictEqual(list.items, [], 'answered ones leave the card');
+  assert.deepStrictEqual(list.recent.map((x) => x.id).sort(), ['fb-b', 'fb-bug', 'fb-p'], 'still editable for a minute');
+  // a second answer to the same ticket is refused (it no longer needs Alex)
+  assert.strictEqual((await h.call('POST', '/api/decisions/fb-b/answer', { answer: 'Red' })).status, 409);
+  assert.strictEqual((await h.call('POST', '/api/decisions/fb-nope/answer', { answer: 'Red' })).status, 404);
+});
+
+test('"see me" (any case) goes to stage pm with a talk-it-over note and leaves the card', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-s', type: 'feature', title: 'Talk', needsAlex: true, stage: 'approved', notes: '[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?' });
+  const r = await h.call('POST', '/api/decisions/fb-s/answer', { answer: '  SEE Me ' });
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.json.stage, 'pm');
+  const t = h.get('fb-s');
+  assert.strictEqual(t.stage, 'pm'); assert.strictEqual(t.needsAlex, false);
+  assert.match(t.notes.split('\n').at(-1), /^\[alex\] 2026-12-23 00:00: see me\. Alex wants to talk this over; the VPS PM raises it in chat\.$/);
+  assert.deepStrictEqual((await h.call('GET', '/api/decisions')).json.items, []);
+});
+
+test('empty answers are refused and change nothing', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-e', type: 'bug', title: 'E', needsAlex: true, notes: '[pm] x: Alex?' });
+  const before = JSON.stringify(h.tickets.read());
+  for (const body of [{ answer: '' }, { answer: '   \n ' }, {}, { answer: null }, undefined]) {
+    const r = await h.call('POST', '/api/decisions/fb-e/answer', body);
+    assert.strictEqual(r.status, 400, JSON.stringify(body)); assert.match(r.json.error, /Type an answer/);
+  }
+  assert.strictEqual((await h.call('POST', '/api/decisions/fb-e/answer', { answer: 'x'.repeat(2001) })).status, 400);
+  assert.strictEqual(JSON.stringify(h.tickets.read()), before);
+});
+
+test('an answer can be edited for one minute, then it is locked (server-side)', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-x', type: 'feature', title: 'X', needsAlex: true, stage: 'approved', notes: '[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?' });
+  assert.strictEqual((await h.call('PATCH', '/api/decisions/fb-x/answer', { answer: 'Red' })).status, 409, 'nothing to edit yet');
+  await h.call('POST', '/api/decisions/fb-x/answer', { answer: 'Red' });
+  h.tick(30e3);
+  const e1 = await h.call('PATCH', '/api/decisions/fb-x/answer', { answer: 'Blue' });
+  assert.strictEqual(e1.status, 200); assert.strictEqual(e1.json.editableUntil, '2026-12-23T05:01:00.000Z', 'an edit does not extend the minute');
+  let t = h.get('fb-x');
+  assert.deepStrictEqual(t.notes.split('\n'), ['[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?', '[alex] 2026-12-23 00:00 (edited): Blue'], 'the line is replaced, not added');
+  assert.strictEqual(t.stage, 'approved');
+  // switching to "see me" inside the minute re-routes it, and back again restores the builder's stage
+  await h.call('PATCH', '/api/decisions/fb-x/answer', { answer: 'see me' });
+  assert.strictEqual(h.get('fb-x').stage, 'pm');
+  await h.call('PATCH', '/api/decisions/fb-x/answer', { answer: 'Green' });
+  t = h.get('fb-x'); assert.strictEqual(t.stage, 'approved'); assert.strictEqual(t.notes.split('\n').length, 2);
+  assert.strictEqual((await h.call('PATCH', '/api/decisions/fb-x/answer', { answer: '  ' })).status, 400, 'an edit cannot empty it');
+  h.tick(30e3);   // exactly one minute after sending
+  const late = await h.call('PATCH', '/api/decisions/fb-x/answer', { answer: 'Purple' });
+  assert.strictEqual(late.status, 409); assert.match(late.json.error, /locked/);
+  assert.match(h.get('fb-x').notes, /: Green$/);
+  assert.deepStrictEqual((await h.call('GET', '/api/decisions')).json.recent, [], 'gone from the recent list once locked');
+});
+
+test('no edit once the ticket has moved on (picked up, re-flagged or closed) inside the minute', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-m', type: 'chore', title: 'M', needsAlex: true, notes: '[pm] 2026-12-22 01:00: Alex, which one?' });
+  await h.call('POST', '/api/decisions/fb-m/answer', { answer: 'The first' });
+  h.tickets.update('fb-m', { stage: 'approved' });   // the VPS PM picked it up
+  assert.strictEqual((await h.call('PATCH', '/api/decisions/fb-m/answer', { answer: 'The second' })).status, 409);
+  assert.match(h.get('fb-m').notes, /The first$/);
+});
+
+test('the card cannot deploy or tick anything: the module starts no process and touches no task store', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'decisions.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  assert.doesNotMatch(src, /child_process|spawn|exec\(|deploy-ticket|promote|todo-store|upsertAutoTask|resolveAuto|complete/);
+});
