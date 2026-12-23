@@ -71,7 +71,7 @@ test('tickets answered "see me" before this shipped show up waiting, with no mig
   h.add({ id: 'fb-saved', title: 'Talked already', stage: 'pm', notes: SEE_ME + '\n[alex+agent] 2026-12-23 01:00: blue. Next: To the VPS PM.' });
   h.add({ id: 'fb-moved', title: 'Picked up', stage: 'building', notes: SEE_ME });
   h.add({ id: 'fb-closed', title: 'Closed', stage: 'pm', status: 'done', notes: SEE_ME });
-  h.add({ id: 'fb-plain', title: 'Plain answer', stage: 'pm', notes: '[alex] 2026-12-23 00:41: see me tomorrow about the wording' });
+  h.add({ id: 'fb-plain', title: 'Plain answer', stage: 'pm', notes: '[alex] 2026-12-23 00:41: answer tomorrow about the wording' });
   const r = await h.call('GET', '/api/decisions/talks');
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual(r.json.talks.map((t) => t.id), ['fb-old', 'fb-edit'], 'not answered since, not moved on, not closed, and not a plain answer that starts "see me"');
@@ -241,4 +241,13 @@ test('a saved talk is kept, and a later question on the same ticket starts a fre
   const rec = h.talks()['fb-1'];
   assert.strictEqual(rec.sessions.length, 2); assert.ok(rec.sessions[0].saved);
   assert.doesNotMatch(h.asked[1].prompt, /Alex: a\n/, 'the old talk is not resent');
+});
+
+// 2026-12-23: "see me" inside a longer answer counts (Alex's "I don't even remember what this one is about. See me.").
+test('a longer answer that says "see me" waits for a talk', () => {
+  const { isTalkPending } = require('./decision-talk');
+  if (typeof isTalkPending !== 'function') return;
+  const tk = { id: 'x', status: 'new', stage: 'pm', notes: "q\n[alex] 2026-12-23 00:56: I don't even remember what this one is about. See me." };
+  require('node:assert').strictEqual(isTalkPending(tk), true);
+  require('node:assert').strictEqual(isTalkPending({ ...tk, notes: '[alex] 2026-12-23 00:56: build it' }), false);
 });

@@ -65,7 +65,7 @@ test('tickets answered "see me" wait on the card with their bubble, even with no
 test('questions and talks together; a phone shows one of each', async () => {
   const d = await card({ items: [q(1), q(2)], talks: [{ id: 'fb-8', title: 'A' }, { id: 'fb-9', title: 'B', started: true }], phone: true });
   assert.strictEqual(d.home.r.dhead.textContent, 'Needs your decision (4)');
-  assert.strictEqual(d.home.r.dsum.textContent, '2 questions waiting · 1 more waiting · 2 to talk over');
+  assert.strictEqual(d.home.r.dsum.textContent, '2 questions waiting · showing 1 · 2 to talk over');
   assert.strictEqual(d.rows().length, 2);
   const w = await card({ items: [q(1)], talks: [{ id: 'fb-8', title: 'A' }, { id: 'fb-9', title: 'B', started: true }] });
   assert.strictEqual(w.rows().length, 3);
@@ -87,7 +87,7 @@ test('answering "see me" opens the talk at once', async () => {
 test('any other answer does not open it', async () => {
   const d = await card({ items: [q(1)] });
   const [, , , text, , acts] = d.rows()[0].children[0].children;
-  text.value = 'see me about it later';
+  text.value = 'build it later';
   await acts.children[0].onclick();
   assert.deepStrictEqual(d.opened, []);
 });

@@ -20,7 +20,8 @@ const EDIT_MS = 60 * 1000;
 const MAX_ANSWER = 2000;
 const TZ = 'America/New_York';
 const BUILDER_ASK = /^\[loop\][^\n]*the builder needs Alex/;
-const SEE_ME = /^see me[.!]?$/i;
+const SEE_ME = /\bsee me\b/i;   // anywhere in the answer, not only on its own (Alex, 2026-12-23)
+const SEE_ME_ONLY = /^see me[.!]?$/i;
 
 // "2026-12-23 00:41" Eastern, the same shape as the [pm] notes.
 function stamp(d) {
@@ -47,7 +48,7 @@ function create({ tickets, isAdminReq, clock = () => new Date() }) {
 
   // Where an answer sends the ticket, and the note line that records it.
   function route(tk, answer, fromStage, at) {
-    if (SEE_ME.test(answer)) return { stage: 'pm', line: `[alex] ${at}: see me. Alex wants to talk this over; the VPS PM raises it in chat.` };
+    if (SEE_ME.test(answer)) return { stage: 'pm', line: SEE_ME_ONLY.test(answer) ? `[alex] ${at}: see me. Alex wants to talk this over; the VPS PM raises it in chat.` : `[alex] ${at}: ${answer} (see me: Alex wants to talk this over)` };
     return { stage: isBuilderQuestion(tk) ? fromStage : 'pm', line: `[alex] ${at}: ${answer}` };
   }
   const setStage = (tk, stage) => { if (stage) tk.stage = stage; else delete tk.stage; };

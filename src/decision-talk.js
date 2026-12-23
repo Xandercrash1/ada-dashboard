@@ -38,7 +38,8 @@ const OUTCOMES = {
   'close-wontdo': 'Close it (won’t do)',
 };
 // The exact line decisions.js writes for a "see me" answer (also after an edit).
-const SEE_ME_LINE = /^\[alex\] \d{4}-\d\d-\d\d \d\d:\d\d( \(edited\))?: see me\. Alex wants to talk this over/;
+// Any [alex] answer that says "see me" anywhere (Alex, 2026-12-23: "I don't remember this one. See me." must count too).
+const SEE_ME_LINE = /^\[alex\] \d{4}-\d\d-\d\d \d\d:\d\d( \(edited\))?: .*\bsee me\b/i;
 const ALEX_LINE = /^\[alex(\+agent)?\]/;
 const MARKER = /^[ \t]*DECISION:[ \t]*(\{.*\})[ \t]*$/m;
 

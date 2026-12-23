@@ -41,7 +41,7 @@ async function card({ items, phone = false, answer = { ok: true, status: 200, bo
 }
 const parts = (li) => { const [title, question, label, text, err, acts] = li.children[0].children; return { title, question, label, text, err, submit: acts.children[0] }; };
 
-test('desktop shows the 5 oldest with "N more waiting"; a phone shows 1', async () => {
+test('desktop shows the 5 oldest with "showing N"; a phone shows 1', async () => {
   const items = [1, 2, 3, 4, 5, 6, 7].map(q);
   const d = await card({ items });
   assert.strictEqual(d.home.r.dec.hidden, false);
@@ -49,10 +49,10 @@ test('desktop shows the 5 oldest with "N more waiting"; a phone shows 1', async 
   assert.strictEqual(parts(d.rows()[0]).title.textContent, 'Ticket 1');
   assert.strictEqual(parts(d.rows()[0]).question.textContent, 'Question 1?');
   assert.strictEqual(d.home.r.dhead.textContent, 'Needs your decision (7)');
-  assert.strictEqual(d.home.r.dsum.textContent, '7 questions waiting · 2 more waiting');
+  assert.strictEqual(d.home.r.dsum.textContent, '7 questions waiting · showing 5');
   const p = await card({ items, phone: true });
   assert.strictEqual(p.rows().length, 1);
-  assert.strictEqual(p.home.r.dsum.textContent, '7 questions waiting · 6 more waiting');
+  assert.strictEqual(p.home.r.dsum.textContent, '7 questions waiting · showing 1');
 });
 
 test('the card is hidden when nothing is waiting, and only loaded for admins', async () => {
@@ -73,7 +73,7 @@ test('submit posts the answer, and the next question slides in', async () => {
   assert.strictEqual(sent.children[0].children[3].children[0].textContent, 'Edit');
   assert.strictEqual(parts(next).title.textContent, 'Ticket 2');
   assert.strictEqual(next.className, 'h-dec-in');
-  assert.strictEqual(d.home.r.dsum.textContent, '2 questions waiting · 1 more waiting');
+  assert.strictEqual(d.home.r.dsum.textContent, '2 questions waiting · showing 1');
 });
 
 test('an empty answer is not sent', async () => {

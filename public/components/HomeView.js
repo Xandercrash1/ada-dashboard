@@ -336,7 +336,7 @@ class HomeView extends HTMLElement {
     const shown = items.slice(0, per), more = items.length - shown.length, talkShown = talks.slice(0, per);
     this.r.dhead.textContent = `Needs your decision (${items.length + talks.length})`;
     const tsum = talks.length ? `${talks.length} to talk over` : '';
-    this.r.dsum.textContent = !items.length ? (tsum || 'All answered') : (items.length === 1 ? '1 question waiting' : `${items.length} questions waiting`) + (more ? ` · ${more} more waiting` : '') + (tsum ? ` · ${tsum}` : '');
+    this.r.dsum.textContent = !items.length ? (tsum || 'All answered') : (items.length === 1 ? '1 question waiting' : `${items.length} questions waiting`) + (more ? ` · showing ${items.length - more}` : '') + (tsum ? ` · ${tsum}` : '');
     clearTimeout(this.decTimer);
     // While an answer is being edited, the expiry redraw waits rather than wiping the box.
     const later = () => (this.r.drows.contains(document.activeElement) && document.activeElement.dataset.edit !== undefined ? (this.decTimer = setTimeout(later, 1000)) : this.drawDecisions());
@@ -363,7 +363,7 @@ class HomeView extends HTMLElement {
         this.decisions = (this.decisions || []).filter(x => x.id !== t.id); this.decDrafts.delete(t.id);
         this.decRecent.set(t.id, { id: t.id, title: t.title, answer, editableUntil: j.editableUntil });
         // "see me" opens the talk at once; the ticket then waits on the card for it (shown once the edit minute ends).
-        const seeMe = /^see me[.!]?$/i.test(answer);
+        const seeMe = /\bsee me\b/i.test(answer);
         if (seeMe) this.decTalks = [...(this.decTalks || []).filter(x => x.id !== t.id), { id: t.id, title: t.title, question: t.question }];
         const next = this.decisions[(this.decPhone.matches ? 1 : 5) - 1];
         this.drawDecisions(next && next.id);
