@@ -63,3 +63,55 @@ test('a failed answer is visible even with the body open', async () => {
   assert.strictEqual(why.hidden, false);
   assert.match(why.textContent, /didn.t save/);
 });
+
+// "Approve & build now" (fb-1798008842062): Alex only; approves, then starts the one build, then shows "Building…".
+async function drawAs(me, calls, { buildOk = true } = {}) {
+  let HomeView;
+  vm.runInNewContext(source, {
+    document: { createElement: node },
+    HTMLElement: class {},
+    customElements: { define: (name, cls) => { HomeView = cls; } },
+    setTimeout: () => 0, clearTimeout: () => {},
+    fetch: async (url, opts) => {
+      if (!opts) return { ok: true, json: async () => (url === '/api/loop/build-now' ? { running: true, status: { ticket: 'fb-1', state: 'running', message: 'Building "An idea"' } } : [{ id: 'fb-1', title: 'An idea', body: BODY }]) };
+      calls.push([url, JSON.parse(opts.body)]);
+      if (url === '/api/loop/build-now') return { ok: buildOk, json: async () => (buildOk ? { ok: true } : { error: 'The loop is paused; unpause it first.' }) };
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+  const home = new HomeView();
+  home.me = me;
+  home.r = { props: node('section'), psum: node('p'), prows: node('ul'), pbuild: node('p') };
+  home.r.pbuild.hidden = true;
+  await home.loadProposals();
+  const acts = home.r.prows.children[0].children[0].children[3];
+  return { home, acts };
+}
+
+test('Alex gets "Approve & build now" first; others keep the three buttons', async () => {
+  let { acts } = await drawAs({ username: 'alex', role: 'admin' }, []);
+  assert.deepStrictEqual(acts.children.map(b => b.textContent), ['Approve & build now', 'Approve', 'Later', 'Decline']);
+  ({ acts } = await drawAs({ username: 'paige', role: 'admin' }, []));
+  assert.deepStrictEqual(acts.children.map(b => b.textContent), ['Approve', 'Later', 'Decline']);
+});
+
+test('"Approve & build now" approves, then starts exactly that one build, and shows Building…', async () => {
+  const calls = [];
+  const { home, acts } = await drawAs({ username: 'alex', role: 'admin' }, calls);
+  await acts.children[0].onclick();
+  assert.deepStrictEqual(calls, [['/api/feedback/fb-1/proposal', { action: 'approve' }], ['/api/loop/build-now', { ticketId: 'fb-1' }]]);
+  assert.strictEqual(home.r.pbuild.hidden, false);
+  assert.match(home.r.pbuild.textContent, /Building/);
+  assert.strictEqual(home.r.props.hidden, false);
+});
+
+test('a refused build says so after the approval, and plain Approve never starts a build', async () => {
+  const calls = [];
+  const { home, acts } = await drawAs({ username: 'alex', role: 'admin' }, calls, { buildOk: false });
+  await acts.children[0].onclick();
+  assert.match(home.r.pbuild.textContent, /didn.t start: The loop is paused/);
+  const calls2 = [];
+  const r2 = await drawAs({ username: 'alex', role: 'admin' }, calls2);
+  await r2.acts.children[1].onclick();
+  assert.deepStrictEqual(calls2, [['/api/feedback/fb-1/proposal', { action: 'approve' }]]);
+});

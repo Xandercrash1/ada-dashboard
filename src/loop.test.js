@@ -21,13 +21,14 @@ test.after(() => { process.env.HOME = REAL_HOME; });
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
 // Build a harness. live=true loads a copy of loop.js from <home>/dashboard/src (isLive() true); otherwise the repo's own.
-function harness({ live = false, buildEnabled = false } = {}) {
+function harness({ live = false, buildEnabled = false, startBuild } = {}) {
   const home = tmp('loop-home-');
   const ops = path.join(home, 'ops', 'loop');
   fs.mkdirSync(path.join(ops, 'logs'), { recursive: true });
   if (buildEnabled) fs.writeFileSync(path.join(ops, 'BUILD_ENABLED'), '');
   // stub runner: records its arguments, never does anything else
   fs.writeFileSync(path.join(ops, 'deploy-ticket.py'), `import sys\nopen(${JSON.stringify(path.join(home, 'ran.txt'))}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n`);
+  fs.writeFileSync(path.join(ops, 'nightly-loop.py'), `import sys\nopen(${JSON.stringify(path.join(home, 'ran-build.txt'))}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n`);
   let modPath;
   if (live) {
     const src = path.join(home, 'dashboard', 'src'); fs.mkdirSync(src, { recursive: true });
@@ -49,16 +50,17 @@ function harness({ live = false, buildEnabled = false } = {}) {
   const tickets = T.open(tmp('loop-tk-'));
   let syncs = 0;
   const app = express(); app.use(express.json());
-  app.use((req, _res, next) => { req.isAdmin = req.get('x-admin') === '1'; next(); });
-  const loop = loopMod.create({ app, tickets, store, upsertAutoTask: A.upsertAutoTask, engine, automation, isAdminReq: (req) => req.isAdmin, sync: () => { syncs++; } });
-  return { home, ops, loopMod, loop, store, automation, tickets, app, rd, syncCount: () => syncs, ran: () => { try { return fs.readFileSync(path.join(home, 'ran.txt'), 'utf8'); } catch (e) { return ''; } } };
+  app.use((req, _res, next) => { req.isAdmin = req.get('x-admin') === '1'; req.isAlex = req.isAdmin && req.get('x-alex') === '1'; next(); });
+  const loop = loopMod.create({ app, tickets, store, upsertAutoTask: A.upsertAutoTask, engine, automation, isAdminReq: (req) => req.isAdmin, isAlexReq: (req) => req.isAlex, sync: () => { syncs++; }, ...(startBuild ? { startBuild } : {}) });
+  const readOr = (f) => { try { return fs.readFileSync(path.join(home, f), 'utf8'); } catch (e) { return ''; } };
+  return { home, ops, loopMod, loop, store, automation, tickets, app, rd, syncCount: () => syncs, ran: () => readOr('ran.txt'), ranBuild: () => readOr('ran-build.txt') };
 }
 
-function call(app, method, url, body, admin = true) {
+function call(app, method, url, body, admin = true, extra = {}) {
   return new Promise((resolve, reject) => {
     const srv = http.createServer(app).listen(0, '127.0.0.1', () => {
       const data = body === undefined ? null : JSON.stringify(body);
-      const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: url, method, headers: { 'content-type': 'application/json', ...(admin ? { 'x-admin': '1' } : {}) } }, (res) => {
+      const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: url, method, headers: { 'content-type': 'application/json', ...(admin ? { 'x-admin': '1' } : {}), ...extra } }, (res) => {
         let s = ''; res.on('data', (c) => { s += c; });
         res.on('end', () => { srv.close(); let json = null; try { json = JSON.parse(s); } catch (e) { /* not json */ } resolve({ status: res.statusCode, json }); });
       });
@@ -403,4 +405,122 @@ test('rule: a deploy that cannot start goes back to ready and flags Alex, never 
 test('needsAlex tickets stay off the Proposals card', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, 'loop.js'), 'utf8');
   require('node:assert').match(src, /!t\.stage && t\.type !== 'bug' && !t\.needsAlex/);
+});
+
+// --- Build now (fb-1798008842062) --------------------------------------------------------------------------------------
+const ALEX = { 'x-alex': '1' };
+const stubStarter = () => { const calls = []; const fn = (id) => { calls.push(id); return null; }; fn.calls = calls; return fn; };
+
+test('build-now: POST is Alex-only (403 for a non-admin and for another admin), nothing started', async () => {
+  const start = stubStarter();
+  const h = harness({ live: true, buildEnabled: true, startBuild: start });
+  const tk = mk(h, { stage: 'approved' });
+  let r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, false);
+  assert.strictEqual(r.status, 403);
+  r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true);   // admin, not Alex
+  assert.strictEqual(r.status, 403);
+  r = await call(h.app, 'GET', '/api/loop/build-now', undefined, false);
+  assert.strictEqual(r.status, 403);
+  assert.deepStrictEqual(start.calls, []);
+  assert.ok(!fs.existsSync(path.join(h.ops, 'build-one.json')));
+});
+
+test('build-now: Alex starts exactly one build for that ticket; status says starting, a second POST is refused while running', async () => {
+  const start = stubStarter();
+  const h = harness({ live: true, buildEnabled: true, startBuild: start });
+  const tk = mk(h, { stage: 'approved' });
+  const other = mk(h, { stage: 'approved', title: 'Other' });
+  let r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(start.calls, [tk.id]);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(h.ops, 'build-one.json'), 'utf8')).state, 'starting');
+  r = await call(h.app, 'GET', '/api/loop/build-now');
+  assert.strictEqual(r.json.running, true); assert.strictEqual(r.json.status.ticket, tk.id);
+  r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: other.id }, true, ALEX);
+  assert.strictEqual(r.status, 409); assert.match(r.json.error, /already going/);
+  // the script's own "running" status with a live pid also blocks; a dead pid or a finished build does not
+  fs.writeFileSync(path.join(h.ops, 'build-one.json'), JSON.stringify({ ticket: tk.id, state: 'running', pid: process.pid, at: new Date().toISOString() }));
+  r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: other.id }, true, ALEX);
+  assert.strictEqual(r.status, 409);
+  fs.writeFileSync(path.join(h.ops, 'build-one.json'), JSON.stringify({ ticket: tk.id, state: 'running', pid: 2147483646, at: new Date().toISOString() }));
+  r = await call(h.app, 'GET', '/api/loop/build-now');
+  assert.strictEqual(r.json.running, false);
+  fs.writeFileSync(path.join(h.ops, 'build-one.json'), JSON.stringify({ ticket: tk.id, state: 'ready', pid: process.pid, at: new Date().toISOString() }));
+  r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: other.id }, true, ALEX);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(start.calls, [tk.id, other.id]);
+  // a stale "starting" (the script never took over) does not block forever
+  fs.writeFileSync(path.join(h.ops, 'build-one.json'), JSON.stringify({ ticket: tk.id, state: 'starting', at: new Date(Date.now() - 5 * 60e3).toISOString() }));
+  r = await call(h.app, 'GET', '/api/loop/build-now');
+  assert.strictEqual(r.json.running, false);
+});
+
+test('build-now: refused while paused, on a non-live checkout, and for tickets the builder may not take', async () => {
+  const start = stubStarter();
+  const h = harness({ live: true, buildEnabled: true, startBuild: start });
+  const tk = mk(h, { stage: 'approved' });
+  fs.writeFileSync(path.join(h.ops, 'PAUSED'), 'x');
+  let r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
+  assert.strictEqual(r.status, 409); assert.match(r.json.error, /paused/);
+  r = await call(h.app, 'GET', '/api/loop/build-now');
+  assert.strictEqual(r.json.paused, true);
+  fs.unlinkSync(path.join(h.ops, 'PAUSED'));
+  for (const extra of [{ stage: 'proposed' }, { stage: 'pm' }, { stage: 'ready' }, { stage: 'building' }, { stage: 'approved', needsAlex: true },
+    { stage: 'approved', source: 'loop-big' }, { stage: 'approved', buildAttempts: 2 }, {}, { stage: 'approved', status: 'done' }]) {
+    const { buildAttempts, status, ...rest } = extra;   // create() ignores these two: set them with update()
+    const t = mk(h, rest);
+    if (buildAttempts || status) h.tickets.update(t.id, { ...(buildAttempts ? { buildAttempts } : {}), ...(status ? { status } : {}) });
+    r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: t.id }, true, ALEX);
+    assert.ok([404, 409].includes(r.status), JSON.stringify(extra) + ' ' + r.status);
+  }
+  r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: 'fb-nope' }, true, ALEX);
+  assert.strictEqual(r.status, 404);
+  assert.deepStrictEqual(start.calls, []);
+  const off = harness({ live: false, buildEnabled: true, startBuild: start });
+  const t2 = mk(off, { stage: 'approved' });
+  r = await call(off.app, 'POST', '/api/loop/build-now', { ticketId: t2.id }, true, ALEX);
+  assert.strictEqual(r.status, 409);
+  assert.deepStrictEqual(start.calls, []);
+  // a bug needs no approval: the builder may take it
+  const bug = h.tickets.create({ type: 'bug', title: 'Broken' }).item;
+  r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: bug.id }, true, ALEX);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(start.calls, [bug.id]);
+});
+
+test('build-now: a starter that refuses answers 409 and leaves no status behind', async () => {
+  const h = harness({ live: true, buildEnabled: true, startBuild: () => 'building is switched off' });
+  const tk = mk(h, { stage: 'approved' });
+  const r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
+  assert.strictEqual(r.status, 409); assert.match(r.json.error, /switched off/);
+  assert.ok(!fs.existsSync(path.join(h.ops, 'build-one.json')));
+});
+
+test('build-now: the real starter runs only nightly-loop.py --build-one <id> (stub), never the deploy runner; switched off, it starts nothing', async () => {
+  const h = harness({ live: true, buildEnabled: true });
+  const tk = mk(h, { stage: 'approved' });
+  const r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
+  assert.strictEqual(r.status, 200);
+  for (let i = 0; i < 50 && !h.ranBuild(); i++) await wait(100);
+  assert.strictEqual(h.ranBuild(), `--build-one ${tk.id}\n`);
+  assert.strictEqual(h.ran(), '');   // the deploy runner was not started
+  // without BUILD_ENABLED the real starter refuses
+  const h2 = harness({ live: true, buildEnabled: false });
+  const t2 = mk(h2, { stage: 'approved' });
+  const r2 = await call(h2.app, 'POST', '/api/loop/build-now', { ticketId: t2.id }, true, ALEX);
+  assert.strictEqual(r2.status, 409); assert.match(r2.json.error, /switched off/);
+  await wait(300);
+  assert.strictEqual(h2.ranBuild(), '');
+});
+
+test('canBuild mirrors the nightly builder\'s buildable()', () => {
+  const { canBuild } = require('./loop');
+  assert.strictEqual(canBuild({ status: 'new', type: 'idea', stage: 'approved' }), true);
+  assert.strictEqual(canBuild({ status: 'new', type: 'bug' }), true);
+  assert.strictEqual(canBuild({ status: 'new', type: 'idea', stage: 'failed', buildAttempts: 1 }), true);
+  assert.strictEqual(canBuild({ status: 'new', type: 'idea' }), false);
+  assert.strictEqual(canBuild({ status: 'new', type: 'idea', stage: 'approved', sessionId: 's' }), false);
+  assert.strictEqual(canBuild({ status: 'new', type: 'bug', dedupeKey: 'health:x' }), false);
+  assert.strictEqual(canBuild({ status: 'new', type: 'idea', source: 'loop-agenda' }), false);
+  assert.strictEqual(canBuild({ status: 'in-progress', type: 'bug' }), false);
 });

@@ -4596,10 +4596,11 @@ const automation = require('./task-automation').create({
 const ticketTasks = require('./ticket-tasks').create({ tickets, store: todoStore, automation, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine });
 function syncTicketTasks() { try { return ticketTasks.sync(); } catch (e) { console.error('[tickets] task sync failed (the worker tries again):', e.message); return null; } }
 // Self-improvement loop: proposals, ready-to-deploy tasks, status and the kill switch (src/loop.js).
-const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, sync: syncTicketTasks });
-// Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
 // Alex's own admin account only (Alex, 2026-12-23): admin role AND username alex; no user = the loopback "system" admin, as for the overdue card.
 const isAlexAdminReq = (req) => isAdminReq(req) && (!req.user || req.user.username === 'alex' || req.user.username === 'system');
+// Build now (fb-1798008842062) is Alex-only too: isAlexReq gates POST /api/loop/build-now.
+const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, isAlexReq: isAlexAdminReq, sync: syncTicketTasks });
+// Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
 require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq }).mount(app);
 // "Talk it over" on that card (fb-1798005618388): Sonnet through the Claude CLI with NO tools, MCP, settings or
 // saved session; one turn per call, the server resends the transcript. Only Alex's Save changes the ticket.

@@ -9,6 +9,8 @@
  *   POST /api/loop/ready {ticketId, summary}                           a tested change -> one "Deploy: X (tested)" task
  *   GET  /api/loop/status                                              the last run's report + the paused switch
  *   POST /api/loop/pause {paused}                                      the kill switch
+ *   POST /api/loop/build-now {ticketId}   GET /api/loop/build-now       Build now (fb-1798008842062): Alex only; starts
+ *        `nightly-loop.py --build-one <id>` (the nightly build path for ONE ticket), detached; GET reads build-one.json
  * Checking off a deploy task needs {confirm: true} (the server refuses it otherwise; the UIs ask "Are you sure?"
  * first), then the 'loop-deploy' rule starts ~/ops/loop/deploy-ticket.py, which applies the change in staging,
  * tests, pushes, promotes and verifies. Only the live checkout (~/dashboard) ever starts a deploy.
@@ -58,7 +60,33 @@ function startDeploy(ticketId) {
   return null;
 }
 
-function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdminReq, sync }) {
+// The tickets the nightly builder may take (mirrors buildable() in ~/ops/loop/nightly-loop.py, which re-checks and has
+// the last word). Build now is offered only on these.
+const NOT_BUILDABLE_STAGES = ['proposed', 'declined', 'building', 'ready', 'deploying', 'deployed', 'pm'];
+function canBuild(t) {
+  if (!t || t.status !== 'new' || t.needsAlex || t.sessionId) return false;
+  if (t.source === 'loop-agenda' && t.stage !== 'approved') return false;
+  const key = String(t.dedupeKey || '');
+  if (['loop-project', 'loop-big'].includes(t.source) || key.startsWith('health:') || key.startsWith('automation-dead:')) return false;
+  if (NOT_BUILDABLE_STAGES.includes(t.stage)) return false;
+  if ((t.buildAttempts || 0) >= 2) return false;
+  return t.type === 'bug' || t.stage === 'approved' || t.stage === 'failed';
+}
+
+// Build now: returns null when the build runner was started, or why it wasn't. Starts exactly one command,
+// `python3 ~/ops/loop/nightly-loop.py --build-one <id>`, fully detached like the deploy runner.
+function startBuildOne(ticketId) {
+  const refuse = (why) => { console.log(`[loop] build of ${ticketId} not started: ${why}`); return why; };
+  if (!isLive()) return refuse('only the live checkout starts builds');
+  if (!fs.existsSync(path.join(OPS, 'BUILD_ENABLED'))) return refuse('building is switched off');
+  if (fs.existsSync(path.join(OPS, 'PAUSED'))) return refuse('the loop is paused');
+  if (!/^fb-[0-9a-z-]+$/.test(ticketId)) return refuse('the ticket id is malformed');
+  const log = path.join(OPS, 'logs', 'build-one.log');
+  spawn('sh', ['-c', 'setsid python3 "$1" --build-one "$2" >> "$3" 2>&1 < /dev/null &', 'sh', path.join(OPS, 'nightly-loop.py'), ticketId, log], { detached: true, stdio: 'ignore' }).unref();
+  return null;
+}
+
+function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdminReq, isAlexReq = () => false, sync, startBuild = startBuildOne }) {
   const adminOnly = (req, res) => { if (isAdminReq(req)) return false; res.status(403).json({ error: 'Admins only.' }); return true; };
   const statusFile = path.join(OPS, 'status.json');
   const pausedFile = path.join(OPS, 'PAUSED');
@@ -148,7 +176,39 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
+
+  // Build now (fb-1798008842062). Status: build-one.json, written by nightly-loop.py (running|ready|failed|pm|needs-alex|refused)
+  // and by this route ("starting", until the script takes the loop's lock). The script refuses on its own when paused,
+  // locked, over the night's budget or not buildable; these checks only answer faster.
+  const buildFile = path.join(OPS, 'build-one.json');
+  const readBuild = () => { try { return JSON.parse(fs.readFileSync(buildFile, 'utf8')); } catch (e) { return null; } };
+  const alive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return !!e && e.code === 'EPERM'; } };
+  const buildRunning = (b) => !!b && ((b.state === 'running' && Number(b.pid) > 0 && alive(b.pid))
+    || (b.state === 'starting' && Date.now() - new Date(b.at).getTime() < 90 * 1000));
+  app.get('/api/loop/build-now', (req, res) => {
+    if (adminOnly(req, res)) return;
+    const b = readBuild();
+    res.json({ paused: fs.existsSync(pausedFile), running: buildRunning(b), status: b });
+  });
+  app.post('/api/loop/build-now', (req, res) => {
+    if (!isAlexReq(req)) return res.status(403).json({ error: 'Only Alex can start a build.' });
+    if (!isLive()) return res.status(409).json({ error: 'Only the live dashboard starts builds.' });
+    if (fs.existsSync(pausedFile)) return res.status(409).json({ error: 'The loop is paused; unpause it first.' });
+    const cur = readBuild();
+    if (buildRunning(cur)) return res.status(409).json({ error: `A build is already going (${cur.ticket}); wait for it to finish.` });
+    const ticketId = String((req.body || {}).ticketId || '');
+    const tk = tickets.read().find((t) => t.id === ticketId);
+    if (!tk || isClosed(tk)) return res.status(404).json({ error: 'No open ticket with that id.' });
+    if (!canBuild(tk)) return res.status(409).json({ error: `The builder can't take this ticket (stage: ${tk.stage || 'none'}).` });
+    let why;
+    try { why = startBuild(tk.id); } catch (e) { why = `the build could not be started (${e.message})`; }
+    if (why) return res.status(409).json({ error: `Not started: ${why}.` });
+    const st = { ticket: tk.id, state: 'starting', message: `Starting the build of "${String(tk.title || '').slice(0, 80)}"`, at: new Date().toISOString(), pid: null };
+    try { fs.writeFileSync(buildFile, JSON.stringify(st, null, 1)); } catch (e) { /* the script writes its own status */ }
+    res.json({ ok: true, status: st });
+  });
+
   return { syncDeployTasks };
 }
 
-module.exports = { create, rule, KIND, RULE };
+module.exports = { create, rule, canBuild, KIND, RULE };

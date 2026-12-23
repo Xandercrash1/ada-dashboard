@@ -127,6 +127,7 @@ class HomeView extends HTMLElement {
       <section aria-labelledby="h-props" data-r="props" hidden><h2 id="h-props">Proposals</h2>
         <p class="h-sum" data-r="psum"></p>
         <ul class="h-rows" data-r="prows"></ul>
+        <p class="h-sum" data-r="pbuild" aria-live="polite" hidden></p>
       </section>
       <section aria-labelledby="h-dec" data-r="dec" hidden><h2 id="h-dec" data-r="dhead">Needs your decision</h2>
         <p class="h-sum" data-r="dsum" aria-live="polite"></p>
@@ -247,6 +248,7 @@ class HomeView extends HTMLElement {
     this.loadEvents();   // the server returns only events shared with this account
     if (this.isAdmin) this.loadAdmin();
     if (this.isAdmin) this.loadProposals();
+    if (this.isAdmin && this.me.username === 'alex') this.pollBuild(false);
     if (this.isAdmin) this.loadDecisions();
     if (this.isAdmin && this.me.username === 'alex') this.loadOverdue();
   }
@@ -264,8 +266,9 @@ class HomeView extends HTMLElement {
       this.r.prows.replaceChildren();
       return;
     }
-    this.r.props.hidden = !list.length;
-    if (!list.length) return;
+    this.r.props.hidden = !list.length && (!this.r.pbuild || this.r.pbuild.hidden);   // a Build now result stays visible after its card goes
+    this.r.prows.replaceChildren();
+    if (!list.length) { this.r.psum.textContent = ''; return; }
     this.r.psum.textContent = list.length === 1 ? '1 idea waiting for a yes or no'
       : list.length > 8 ? `${list.length} ideas waiting for a yes or no. Showing 8 of ${list.length}`
       : `${list.length} ideas waiting for a yes or no`;
@@ -282,12 +285,17 @@ class HomeView extends HTMLElement {
         why.hidden = !full.hidden;   // the preview repeats the first line of the full text
         name.setAttribute('aria-expanded', String(!full.hidden));
       };
-      for (const [label, action, go] of [['Approve', 'approve', true], ['Later', 'later', false], ['Decline', 'decline', false]]) {
+      // "Approve & build now" (fb-1798008842062, Alex only): approve, then start the builder on this one ticket now.
+      const buttons = [['Approve', 'approve', true], ['Later', 'later', false], ['Decline', 'decline', false]];
+      if (this.me && this.me.username === 'alex') buttons.unshift(['Approve & build now', 'approve', true, true]);
+      for (const [label, action, go, buildNow] of buttons) {
         const b = el('button', go ? 'go' : action === 'decline' ? 'h-apart' : '', label); b.type = 'button';
+        if (buildNow) b.title = 'Approve it and have the nightly builder make and test it right away. Nothing deploys without your tick on the Deploy task.';
         b.onclick = async () => {
           acts.querySelectorAll('button').forEach(x => { x.disabled = true; });
           let ok = false;
           try { ok = (await fetch(`/api/feedback/${encodeURIComponent(t.id)}/proposal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })).ok; } catch (e) { /* below */ }
+          if (ok && buildNow) await this.startBuild(t);
           if (ok) this.loadProposals();
           else { acts.querySelectorAll('button').forEach(x => { x.disabled = false; }); why.textContent = 'That didn\u2019t save. Try again.'; why.hidden = false; }
         };
@@ -296,6 +304,40 @@ class HomeView extends HTMLElement {
       box.append(name, why, full, acts); li.append(box);
       return li;
     }));
+  }
+
+  // Build now (fb-1798008842062): start the build, then show "Building…" and the result here without a reload.
+  showBuild(text) {
+    if (!this.r.pbuild) return;
+    this.r.pbuild.textContent = text || '';
+    this.r.pbuild.hidden = !text;
+    if (text) this.r.props.hidden = false;
+  }
+  async startBuild(t) {
+    let r = null, j = null;
+    try { r = await fetch('/api/loop/build-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticketId: t.id }) }); j = await r.json().catch(() => null); } catch (e) { /* below */ }
+    if (!r || !r.ok) { this.showBuild(`Approved. The build didn't start: ${(j && j.error) || 'no answer from the server'} The nightly builder will take it.`); return; }
+    this.buildWatch = t.id;
+    this.showBuild(`Building “${t.title}”…`);
+    clearTimeout(this.buildTimer); this.buildTimer = setTimeout(() => this.pollBuild(true), 3000);
+  }
+  async pollBuild(watching) {
+    let j = null;
+    try { j = await getJson('/api/loop/build-now'); } catch (e) { /* try again below if watching */ }
+    clearTimeout(this.buildTimer);
+    if (!j) { if (watching) this.buildTimer = setTimeout(() => this.pollBuild(true), 10000); return; }
+    const b = j.status || {};
+    if (j.running) {
+      this.buildWatch = b.ticket;
+      this.showBuild(`Building… ${b.message ? String(b.message).replace(/^(Building|Starting the build of) /, '') : ''}`.trim());
+      this.buildTimer = setTimeout(() => this.pollBuild(true), 5000);
+      return;
+    }
+    if (this.buildWatch && b.ticket === this.buildWatch) {
+      const head = { ready: 'Built and tested.', failed: 'The build failed.', pm: 'Too big for the builder.', 'needs-alex': 'The builder needs you.', refused: 'The build didn’t start.' }[b.state] || 'The build finished.';
+      this.showBuild(`${head} ${b.message || ''}`.trim());
+      this.buildWatch = null;
+    }
   }
 
   // Needs your decision (fb-1797922119762, Alex 2026-12-22): open tickets waiting on Alex, answered in a text box.

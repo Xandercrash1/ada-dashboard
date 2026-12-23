@@ -4421,6 +4421,53 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       }
       renderFeedbackList();
       updateFeedbackBadges();
+      if (isAlexAdmin()) refreshBuildNow();
+    }
+
+    // Build now (fb-1798008842062): Alex starts the nightly builder on ONE ticket now. Same build, tests and review as
+    // the night run; on a pass a "Deploy" task appears. Mirrors canBuild() in src/loop.js (the server has the last word).
+    let buildNowStatus = null, buildNowTimer = null;
+    function isAlexAdmin() { return !!(window.ME && window.ME.role === 'admin' && window.ME.username === 'alex'); }
+    function ticketCanBuild(f) {
+      if (!f || f.status !== 'new' || f.needsAlex || f.sessionId) return false;
+      if (f.source === 'loop-agenda' && f.stage !== 'approved') return false;
+      const key = f.dedupeKey || '';
+      if (f.source === 'loop-project' || f.source === 'loop-big' || key.startsWith('health:') || key.startsWith('automation-dead:')) return false;
+      if (['proposed', 'declined', 'building', 'ready', 'deploying', 'deployed', 'pm'].includes(f.stage)) return false;
+      if ((f.buildAttempts || 0) >= 2) return false;
+      return f.type === 'bug' || f.stage === 'approved' || f.stage === 'failed';
+    }
+    const BUILD_NOW_LABELS = { starting: 'BUILDING…', running: 'BUILDING…', ready: 'BUILT · DEPLOY TASK MADE', failed: 'BUILD FAILED', pm: 'BUILD · TO VPS PM', 'needs-alex': 'BUILD · NEEDS YOU', refused: 'BUILD NOT STARTED' };
+    function buildNowBadge(f) {
+      const b = buildNowStatus && buildNowStatus.status;
+      if (!b || b.ticket !== f.id || !BUILD_NOW_LABELS[b.state]) return '';
+      const busy = buildNowStatus.running, ok = b.state === 'ready';
+      const cls = busy ? 'bg-amber-950/70 text-amber-300 border-amber-800/80' : ok ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80' : 'bg-rose-950/70 text-rose-300 border-rose-800/80';
+      const label = busy ? 'BUILDING…' : BUILD_NOW_LABELS[b.state];
+      return `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${cls} flex-shrink-0" title="${escapeHtml(b.message || '')}">${busy ? '<i class="fa-solid fa-spinner fa-spin"></i> ' : ''}${label}</span>`;
+    }
+    async function refreshBuildNow() {
+      let j = null;
+      try { const r = await fetch('/api/loop/build-now'); if (r.ok) j = await r.json(); } catch (e) { /* keep the last one */ }
+      if (!j) return;
+      const wasRunning = !!(buildNowStatus && buildNowStatus.running);
+      buildNowStatus = j;
+      clearTimeout(buildNowTimer);
+      if (j.running) buildNowTimer = setTimeout(refreshBuildNow, 5000);
+      if (wasRunning && !j.running) loadFeedback();   // the ticket's stage changed: reload the list, no page reload
+      else renderFeedbackList();
+    }
+    async function buildTicketNow(id) {
+      const f = feedbackItems.find(x => x.id === id);
+      if (!confirm(`Build "${f ? f.title : id}" now?\n\nThe nightly builder makes and tests the change on a copy (about $1-2 of tonight's budget). Nothing deploys: a passing build puts a "Deploy" task on your list.`)) return;
+      try {
+        const res = await fetch('/api/loop/build-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticketId: id }) });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(j.error || res.statusText);
+        buildNowStatus = { running: true, status: j.status };
+        renderFeedbackList();
+        clearTimeout(buildNowTimer); buildNowTimer = setTimeout(refreshBuildNow, 3000);
+      } catch (err) { alert('Build not started: ' + err.message); }
     }
 
     function setFeedbackLoadError(show) {
@@ -4558,6 +4605,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
                 ${f.status === 'in-progress' && f.stagedAt ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-amber-950/70 text-amber-300 border-amber-800/80 flex-shrink-0" title="A linked agent staged and verified this fix; it auto-closes when Staging is pushed to Live">STAGED — CLOSES ON DEPLOY</span>` : ''}
                 ${f.needsAlex && f.status !== 'done' && f.status !== 'wont-do' ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-sky-950/70 text-sky-300 border-sky-800/80 flex-shrink-0" title="Only Alex can do the next step. It has a task on his list; checking that off closes this ticket.">NEEDS ALEX · TASK</span>` : ''}
                 ${f.repeats > 1 ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-gray-800 text-gray-300 border-gray-700 flex-shrink-0" title="The same problem was reported again; it updated or reopened this ticket instead of filing a new one${f.lastSeenAt ? ' (last ' + escapeHtml(new Date(f.lastSeenAt).toLocaleString()) + ')' : ''}">SEEN ${Number(f.repeats)}×</span>` : ''}
+                ${buildNowBadge(f)}
                 ${f.device ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-gray-800 text-gray-300 border-gray-700 flex-shrink-0" title="Needs this device">${escapeHtml((DEVICE_LABELS[f.device] || f.device).toUpperCase())}</span>` : ''}
                 ${(() => { const o = ticketOwner(f); return o && o.label ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${o.cls} flex-shrink-0" title="${escapeHtml(o.tip)}">${o.label}</span>` : ''; })()}
                 ${f.status === 'in-progress' && f.sessionId ? `<button onclick="switchServerSubTab('agents'); selectSession('${escapeHtml(f.sessionId)}')" class="text-[10px] text-purple-400 hover:text-purple-300 underline decoration-dotted flex-shrink-0" title="Open the linked agent session"><i class="fa-solid fa-robot"></i> session</button>` : ''}
@@ -4567,7 +4615,8 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
                   return (o.who !== 'builder' ? `<button onclick="assignTicket('${f.id}', 'builder')" class="text-gray-500 hover:text-emerald-300 text-xs p-1" title="Give to the nightly builder (a ticket-sized fix, tried overnight)"><i class="fa-solid fa-hammer"></i></button>` : '')
                     + (o.who !== 'pm' ? `<button onclick="assignTicket('${f.id}', 'pm')" class="text-gray-500 hover:text-purple-300 text-xs p-1" title="Give to the VPS PM (bigger work, planned with you)"><i class="fa-solid fa-user-gear"></i></button>` : ''); })()}
                 ${f.status !== 'done' && f.status !== 'wont-do' ? `<button onclick="toggleFeedbackNeedsAlex('${f.id}', ${!f.needsAlex})" class="${f.needsAlex ? 'text-sky-300' : 'text-gray-500'} hover:text-sky-200 text-xs p-1" title="${f.needsAlex ? 'Stop needing Alex (closes its task)' : 'Needs Alex: put a task on his list'}"><i class="fa-solid fa-user-check"></i></button>` : ''}
-                <button onclick="openAgentForFeedback('${f.id}')" class="text-indigo-400 hover:text-indigo-300 text-xs p-1" title="Summon Agent to solve this">
+                ${isAlexAdmin() && ticketCanBuild(f) && !(buildNowStatus && buildNowStatus.running) ? `<button onclick="buildTicketNow('${f.id}')" class="text-emerald-400 hover:text-emerald-300 text-[10px] font-semibold border border-emerald-800/80 rounded-lg px-2 py-1" title="Build now: the nightly builder makes and tests this change right away (nothing deploys without your tick)"><i class="fa-solid fa-hammer"></i> Build now</button>` : ''}
+                <button onclick="openAgentForFeedback('${f.id}')" class="text-indigo-400 hover:text-indigo-300 text-xs p-1" title="Work on this with an agent">
                   <i class="fa-solid fa-robot"></i>
                 </button>
                 ${window.ME && window.ME.role === 'admin' && f.status !== 'done' && f.status !== 'wont-do' ? `<select onchange="setTicketDevice('${f.id}', this.value)" title="The one device this needs" class="bg-dark-bg border border-dark-border rounded-lg px-1.5 py-1 text-[10px] text-gray-300 focus:outline-none focus:border-indigo-500">${['', 'mac', 'adaone', 'adatwo'].map((d) => `<option value="${d}" ${(f.device || '') === d ? 'selected' : ''}>${d ? DEVICE_LABELS[d] : 'Any device'}</option>`).join('')}</select>` : ''}
