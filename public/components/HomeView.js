@@ -73,8 +73,8 @@ ada-home .h-dec-in { animation: h-dec-in .25s ease-out; }
 @keyframes h-dec-in { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { ada-home .h-dec-in { animation: none; } }
 /* Talk it over (fb-1798005618388): a bottom sheet on phones, a side panel on desktop. */
-.h-talk-back { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .45); }
-.h-talk { position: fixed; z-index: 61; left: 0; right: 0; bottom: 0; max-height: 85vh; display: grid; grid-template-rows: auto 1fr auto auto auto; gap: 8px; box-sizing: border-box; padding: 16px; border-radius: 16px 16px 0 0; border: 1px solid var(--h-line); background: var(--bg); color: var(--text); box-shadow: 0 -8px 32px rgba(0, 0, 0, .35); }
+.h-talk-back { position: fixed; inset: 0; z-index: 1300; background: rgba(0, 0, 0, .45); }
+.h-talk { position: fixed; z-index: 1301; left: 0; right: 0; bottom: 0; max-height: calc(100vh - env(safe-area-inset-top, 0px) - 56px); max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 56px); overflow: hidden; display: grid; grid-template-rows: auto 1fr auto auto auto; gap: 8px; box-sizing: border-box; padding: 16px 16px max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; border: 1px solid var(--h-line); background: var(--bg); color: var(--text); box-shadow: 0 -8px 32px rgba(0, 0, 0, .35); }
 @media (min-width: 760px) { .h-talk { left: auto; top: 0; width: 26rem; max-height: none; border-radius: 0; box-shadow: -8px 0 32px rgba(0, 0, 0, .35); } .h-talk-back { background: rgba(0, 0, 0, .25); } }
 .h-talk [hidden] { display: none !important; }
 .h-talk-head { display: flex; align-items: flex-start; gap: 8px; }

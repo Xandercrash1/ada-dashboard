@@ -106,3 +106,14 @@ test('reopening during thinking polls until the answer is saved', () => {
   const talkCode = source.slice(source.indexOf('async openTalk('), source.indexOf('closeTalk() {'));
   assert.match(talkCode, /while \(state && state\.busy && this\.talkOpen/);
 });
+
+// fb-1798065693139: on a phone the panel must sit above the top bar chips, toasts and bell dropdown, and stay below the status bar.
+test('Talk it over panel stacks above the top bar and clears the safe area', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const z = (re, src) => { const m = src.match(re); assert.ok(m, 'no match for ' + re); return Number(m[1]); };
+  const topZ = Math.max(z(/\.ntf-panel \{[^}]*z-index: (\d+)/, html), z(/id="ntf-toasts"[^>]*z-\[(\d+)\]/, html));
+  assert.ok(z(/\.h-talk-back \{[^}]*z-index: (\d+)/, source) > topZ, 'backdrop above top bar layers');
+  assert.ok(z(/\.h-talk \{[^}]*z-index: (\d+)/, source) > z(/\.h-talk-back \{[^}]*z-index: (\d+)/, source), 'panel above backdrop');
+  const rule = source.match(/\.h-talk \{[^}]*\}/)[0];
+  assert.match(rule, /max-height: calc\(100dvh - env\(safe-area-inset-top/, 'height leaves room under the status bar');
+});
