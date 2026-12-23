@@ -97,6 +97,12 @@ test('the panel is a bottom sheet on phones and a side panel on desktop, and Sav
   assert.match(source, /@media \(min-width: 760px\) \{ \.h-talk \{ left: auto; top: 0; width: 26rem;/);
   // the only POSTs from the panel: a chat message and the save
   const talkCode = source.slice(source.indexOf('async openTalk('), source.indexOf('closeTalk() {'));
-  assert.deepStrictEqual([...talkCode.matchAll(/fetch\(`([^`]+)`/g)].map((m) => m[1]), ['/api/decisions/${encodeURIComponent(t.id)}/talk/save', '/api/decisions/${encodeURIComponent(t.id)}/talk', '/api/decisions/${encodeURIComponent(t.id)}/talk']);
+  assert.deepStrictEqual([...talkCode.matchAll(/fetch\(`([^`]+)`/g)].map((m) => m[1]), ['/api/decisions/${encodeURIComponent(t.id)}/talk/save', '/api/decisions/${encodeURIComponent(t.id)}/talk', '/api/decisions/${encodeURIComponent(t.id)}/talk', '/api/decisions/${encodeURIComponent(t.id)}/talk']);
   assert.match(talkCode, /\['Close as done', 'done'\], \['Close as won’t do', 'wont-do'\]/);
+});
+
+// 2026-12-23: reopening a talk while the agent is still thinking waits for the saved answer instead of showing nothing.
+test('reopening during thinking polls until the answer is saved', () => {
+  const talkCode = source.slice(source.indexOf('async openTalk('), source.indexOf('closeTalk() {'));
+  assert.match(talkCode, /while \(state && state\.busy && this\.talkOpen/);
 });

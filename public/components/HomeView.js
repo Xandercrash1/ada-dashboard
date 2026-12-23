@@ -447,6 +447,12 @@ class HomeView extends HTMLElement {
     let r = null;
     try { r = await fetch(`/api/decisions/${encodeURIComponent(t.id)}/talk`); state = await r.json().catch(() => null); } catch (e) { /* below */ }
     if (!r || !r.ok) { err.textContent = (state && state.error) || 'Couldn’t open the talk.'; err.hidden = false; state = null; draw(false); send.disabled = true; return; }
+    // Closed while the agent was thinking? The server keeps going and saves the answer, so wait for it here (Alex, 2026-12-23).
+    while (state && state.busy && this.talkOpen && this.talkOpen.close === close) {
+      draw(true);
+      await new Promise((ok) => setTimeout(ok, 2000));
+      try { const r2 = await fetch(`/api/decisions/${encodeURIComponent(t.id)}/talk`); const j2 = r2.ok ? await r2.json().catch(() => null) : null; if (j2 && Array.isArray(j2.messages)) state = j2; else break; } catch (e) { break; }
+    }
     draw(false); text.focus();
     send.onclick = async () => {
       const message = text.value.trim();
