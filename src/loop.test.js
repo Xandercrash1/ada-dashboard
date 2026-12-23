@@ -398,3 +398,9 @@ test('rule: a deploy that cannot start goes back to ready and flags Alex, never 
   assert.strictEqual(after.stage, 'ready');
   assert.match(after.notes, /could not be started \(spawn failed\)/);
 });
+
+// 2026-12-23: a stage-less ticket waiting on Alex's answer (needsAlex) belongs on the decision card, not the Proposals card.
+test('needsAlex tickets stay off the Proposals card', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'loop.js'), 'utf8');
+  require('node:assert').match(src, /!t\.stage && t\.type !== 'bug' && !t\.needsAlex/);
+});

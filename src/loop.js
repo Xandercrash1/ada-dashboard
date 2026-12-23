@@ -77,7 +77,8 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
   }
 
   // Waiting for Alex's yes: proposed ideas, plus open non-bug tickets nobody has staged yet (bugs are built without approval).
-  const awaitsYes = (t) => t.stage === 'proposed' || (!t.stage && t.type !== 'bug');
+  // Stage-less tickets flagged needsAlex are questions, not approvals: they go on the decision card, not here (Alex, 2026-12-23).
+  const awaitsYes = (t) => t.stage === 'proposed' || (!t.stage && t.type !== 'bug' && !t.needsAlex);
 
   app.get('/api/loop/proposals', (req, res) => {
     if (adminOnly(req, res)) return;
