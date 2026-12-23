@@ -418,6 +418,11 @@
 
       <!-- MANAGE SUB-VIEW: flat list, filters, edit/delete -->
       <div id="todo-sub-manage" class="hidden space-y-4">
+        <div class="relative">
+          <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 text-xs"></i>
+          <input id="todo-manage-search" type="search" oninput="filterTodoManageSearch(this.value)" placeholder="Search tasks, notes, projects..." autocomplete="off" class="w-full bg-dark-card border border-dark-border rounded-xl pl-9 pr-9 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500">
+          <button id="todo-manage-search-clear" type="button" onclick="clearTodoManageSearch()" aria-label="Clear search" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+        </div>
         <div class="bg-dark-card p-3.5 rounded-2xl border border-dark-border flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-md">
           <div class="flex items-center space-x-1 bg-dark-bg p-1 rounded-xl border border-dark-border overflow-x-auto text-xs font-medium custom-scrollbar">
             <button onclick="filterTodoManageType('all')" class="todo-manage-type-filter-btn px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold shadow" data-filter="all">All</button>
@@ -1859,6 +1864,7 @@
     let todoProjects = [];           // GET /api/todo/projects
     let todoManageTypeFilter = 'all';
     let todoManageProjectFilter = 'all';
+    let todoManageSearch = '';
     let todoEditingId = null;        // non-null while the modal is editing, not creating
     let todoSubTab = 'daily';
 
@@ -2138,6 +2144,18 @@
       renderTodoManage();
     }
 
+    function filterTodoManageSearch(text) {
+      todoManageSearch = text || '';
+      const clr = document.getElementById('todo-manage-search-clear');
+      if (clr) clr.classList.toggle('hidden', !todoManageSearch);
+      renderTodoManage();
+    }
+    function clearTodoManageSearch() {
+      const inp = document.getElementById('todo-manage-search');
+      if (inp) { inp.value = ''; inp.focus(); }
+      filterTodoManageSearch('');
+    }
+
     function filterTodoManageProject(project) {
       todoManageProjectFilter = project;
       renderTodoManage();
@@ -2155,6 +2173,8 @@
       let filtered = todoAllTasks;
       if (todoManageTypeFilter !== 'all') filtered = filtered.filter(t => t.type === todoManageTypeFilter);
       if (todoManageProjectFilter !== 'all') filtered = filtered.filter(t => t.project === todoManageProjectFilter);
+      const q = todoManageSearch.trim().toLowerCase();
+      if (q) filtered = filtered.filter(t => [t.name, t.notes, t.project].some(v => typeof v === 'string' && v.toLowerCase().includes(q)));
 
       if (filtered.length === 0) {
         container.innerHTML = `
