@@ -4599,7 +4599,26 @@ function syncTicketTasks() { try { return ticketTasks.sync(); } catch (e) { cons
 const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, sync: syncTicketTasks });
 // Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
 // Alex's own admin account only (Alex, 2026-12-23): admin role AND username alex; no user = the loopback "system" admin, as for the overdue card.
-require('./decisions').create({ tickets, isAdminReq: (req) => isAdminReq(req) && (!req.user || req.user.username === 'alex' || req.user.username === 'system') }).mount(app);
+const isAlexAdminReq = (req) => isAdminReq(req) && (!req.user || req.user.username === 'alex' || req.user.username === 'system');
+require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq }).mount(app);
+// "Talk it over" on that card (fb-1798005618388): Sonnet through the Claude CLI with NO tools, MCP, settings or
+// saved session; one turn per call, the server resends the transcript. Only Alex's Save changes the ticket.
+const TALK_MODEL = 'claude-sonnet-5-5';
+function runTalkModel({ system, prompt }) {
+  const ctrl = {};
+  const args = ['-p', prompt, '--model', TALK_MODEL, '--system-prompt', system, '--tools', '', '--strict-mcp-config', '--setting-sources', '',
+    '--safe-mode', '--max-turns', '1', '--max-budget-usd', '0.25', '--no-session-persistence', '--output-format', 'json'];
+  const timer = setTimeout(() => { if (ctrl.kill) ctrl.kill(); }, 120000);
+  return execClaude(args, ctrl).then(({ stdout, stderr }) => {
+    clearTimeout(timer);
+    let parsed = null;
+    try { parsed = JSON.parse(stdout.slice(stdout.indexOf('{'))); } catch (e) { /* below */ }
+    if (!parsed) throw new Error((stderr || 'no answer from Claude').trim().slice(0, 300));
+    if (parsed.is_error) throw new Error(String(parsed.result || parsed.subtype || 'Claude reported an error').slice(0, 300));
+    return { text: String(parsed.result || ''), cost: Number(parsed.total_cost_usd) || 0 };
+  });
+}
+require('./decision-talk').create({ tickets, isAdminReq: isAlexAdminReq, runModel: runTalkModel, dataDir: DATA_DIR }).mount(app);
 function completeTaskLocked(tasks, task, opts) { return automation.completeLocked(tasks, task, opts).body.completedEntry; }
 // The worker: retries queued jobs and persists repeating-task roll-forward, once a minute and at start-up.
 function automationTick() {

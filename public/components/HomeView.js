@@ -72,6 +72,27 @@ ada-home .h-dec .h-actions button { min-height: 48px; }
 ada-home .h-dec-in { animation: h-dec-in .25s ease-out; }
 @keyframes h-dec-in { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { ada-home .h-dec-in { animation: none; } }
+/* Talk it over (fb-1798005618388): a bottom sheet on phones, a side panel on desktop. */
+.h-talk-back { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .45); }
+.h-talk { position: fixed; z-index: 61; left: 0; right: 0; bottom: 0; max-height: 85vh; display: grid; grid-template-rows: auto 1fr auto auto auto; gap: 8px; box-sizing: border-box; padding: 16px; border-radius: 16px 16px 0 0; border: 1px solid var(--h-line); background: var(--bg); color: var(--text); box-shadow: 0 -8px 32px rgba(0, 0, 0, .35); }
+@media (min-width: 760px) { .h-talk { left: auto; top: 0; width: 26rem; max-height: none; border-radius: 0; box-shadow: -8px 0 32px rgba(0, 0, 0, .35); } .h-talk-back { background: rgba(0, 0, 0, .25); } }
+.h-talk [hidden] { display: none !important; }
+.h-talk-head { display: flex; align-items: flex-start; gap: 8px; }
+.h-talk-head h2 { flex: 1; margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; color: inherit; }
+.h-talk-log { overflow-y: auto; min-height: 6rem; display: grid; align-content: start; gap: 8px; overscroll-behavior: contain; }
+.h-talk-msg { margin: 0; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 85%; background: var(--h-surface); border: 1px solid var(--h-line); }
+.h-talk-msg.alex { justify-self: end; background: var(--h-link); border-color: var(--h-link); color: var(--bg); }
+.h-talk-msg.error, .h-talk-msg.wait { justify-self: center; background: none; border: none; color: var(--h-muted); font-size: .875rem; }
+.h-talk-prop { display: grid; gap: 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--h-link); }
+.h-talk-prop p { margin: 0; overflow-wrap: anywhere; }
+.h-talk textarea { box-sizing: border-box; width: 100%; min-height: 64px; padding: 10px; border: 1px solid var(--h-line); border-radius: 8px; background: var(--h-surface); color: inherit; font: inherit; resize: vertical; }
+.h-talk button { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--h-line); background: var(--h-surface); color: inherit; font-weight: 600; cursor: pointer; }
+.h-talk button.go { background: var(--h-link); border-color: var(--h-link); color: var(--bg); }
+.h-talk button:disabled { opacity: .6; cursor: default; }
+.h-talk .h-talk-x { min-width: 44px; padding: 0; font-size: 1.25rem; }
+.h-talk .h-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.h-talk-note { margin: 0; color: var(--h-muted); font-size: .875rem; }
+.h-talk button:focus-visible, .h-talk textarea:focus-visible { outline: 3px solid var(--h-link); outline-offset: 2px; }
 ada-home button:focus-visible, ada-home input:focus-visible, ada-home textarea:focus-visible { outline: 3px solid var(--h-link); outline-offset: 2px; }
 `;
 
@@ -200,6 +221,7 @@ class HomeView extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this.photoTimer);
     document.removeEventListener('visibilitychange', this.onVisible);
+    this.closeTalk();
   }
 
   // Called each time Home is drawn or comes back to the foreground. Skips the network if it just loaded,
@@ -295,6 +317,10 @@ class HomeView extends HTMLElement {
       return;
     }
     this.decisions = d.items;
+    // Tickets Alex answered "see me" (fb-1798005618388): each waits on the card with a Talk it over button.
+    let k = null;
+    try { k = await getJson('/api/decisions/talks'); } catch (e) { /* the questions still show */ }
+    this.decTalks = k && Array.isArray(k.talks) ? k.talks : [];
     for (const x of d.recent || []) if (!this.decRecent.has(x.id)) this.decRecent.set(x.id, x);
     this.drawDecisions();
   }
@@ -303,16 +329,19 @@ class HomeView extends HTMLElement {
     const now = Date.now();
     for (const [id, x] of this.decRecent) if (Date.parse(x.editableUntil) <= now) this.decRecent.delete(id);
     const items = this.decisions || [], recent = [...this.decRecent.values()];
-    this.r.dec.hidden = !items.length && !recent.length;
+    const talks = (this.decTalks || []).filter(t => !this.decRecent.has(t.id));
+    this.r.dec.hidden = !items.length && !recent.length && !talks.length;
     if (this.r.dec.hidden) return;
-    const shown = items.slice(0, this.decPhone.matches ? 1 : 5), more = items.length - shown.length;
-    this.r.dhead.textContent = `Needs your decision (${items.length})`;
-    this.r.dsum.textContent = !items.length ? 'All answered' : (items.length === 1 ? '1 question waiting' : `${items.length} questions waiting`) + (more ? ` · ${more} more waiting` : '');
+    const per = this.decPhone.matches ? 1 : 5;
+    const shown = items.slice(0, per), more = items.length - shown.length, talkShown = talks.slice(0, per);
+    this.r.dhead.textContent = `Needs your decision (${items.length + talks.length})`;
+    const tsum = talks.length ? `${talks.length} to talk over` : '';
+    this.r.dsum.textContent = !items.length ? (tsum || 'All answered') : (items.length === 1 ? '1 question waiting' : `${items.length} questions waiting`) + (more ? ` · ${more} more waiting` : '') + (tsum ? ` · ${tsum}` : '');
     clearTimeout(this.decTimer);
     // While an answer is being edited, the expiry redraw waits rather than wiping the box.
     const later = () => (this.r.drows.contains(document.activeElement) && document.activeElement.dataset.edit !== undefined ? (this.decTimer = setTimeout(later, 1000)) : this.drawDecisions());
     if (recent.length) this.decTimer = setTimeout(later, Math.max(500, Math.min(...recent.map(x => Date.parse(x.editableUntil))) - now + 50));
-    this.r.drows.replaceChildren(...recent.map(x => this.decSentRow(x)), ...shown.map(t => this.decRow(t, t.id === fresh)));
+    this.r.drows.replaceChildren(...recent.map(x => this.decSentRow(x)), ...shown.map(t => this.decRow(t, t.id === fresh)), ...talkShown.map(t => this.talkRow(t)));
   }
 
   decRow(t, slide) {
@@ -333,15 +362,108 @@ class HomeView extends HTMLElement {
       if (r && r.ok) {
         this.decisions = (this.decisions || []).filter(x => x.id !== t.id); this.decDrafts.delete(t.id);
         this.decRecent.set(t.id, { id: t.id, title: t.title, answer, editableUntil: j.editableUntil });
+        // "see me" opens the talk at once; the ticket then waits on the card for it (shown once the edit minute ends).
+        const seeMe = /^see me[.!]?$/i.test(answer);
+        if (seeMe) this.decTalks = [...(this.decTalks || []).filter(x => x.id !== t.id), { id: t.id, title: t.title, question: t.question }];
         const next = this.decisions[(this.decPhone.matches ? 1 : 5) - 1];
         this.drawDecisions(next && next.id);
+        if (seeMe) this.openTalk(t);
       } else if (r && r.status === 409) { this.loadDecisions(); }
       else { go.disabled = false; err.textContent = (j && j.error) || 'That didn’t save. Try again.'; err.hidden = false; }
     };
-    acts.append(go);
+    const talk = el('button', '', 'Talk it over'); talk.type = 'button'; talk.onclick = () => this.openTalk(t);
+    acts.append(go, talk);
     box.append(title, q, label, text, err, acts); li.append(box);
     return li;
   }
+
+  // A ticket Alex answered "see me": its bubble waits here until a talk is saved.
+  talkRow(t) {
+    const li = el('li'), box = el('div', 'h-dec');
+    const title = el('p', 'h-notice-title', t.title);
+    const note = el('p', 'h-note', t.started ? 'You started talking this over.' : 'You asked to talk this over.');
+    const acts = el('div', 'h-actions'), go = el('button', 'go', 'Talk it over'); go.type = 'button';
+    go.onclick = () => this.openTalk(t);
+    acts.append(go);
+    box.append(title, note, acts); li.append(box);
+    return li;
+  }
+
+  // Talk it over (fb-1798005618388): a chat with an agent about one ticket. The agent has no tools; when it
+  // proposes a decision, Alex's Save is the only thing that changes the ticket (the server applies it).
+  async openTalk(t) {
+    this.closeTalk();
+    const opener = document.activeElement;
+    const back = el('div', 'h-talk-back'), panel = el('div', 'h-talk');
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-labelledby', 'h-talk-title');
+    const head = el('div', 'h-talk-head'), h = el('h2', '', t.title); h.id = 'h-talk-title';
+    const x = el('button', 'h-talk-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close the talk');
+    head.append(h, x);
+    const log = el('div', 'h-talk-log'); log.setAttribute('aria-live', 'polite');
+    const prop = el('div', 'h-talk-prop'); prop.hidden = true;
+    const err = el('p', 'h-talk-note', ''); err.setAttribute('role', 'alert'); err.hidden = true;
+    const text = el('textarea'); text.maxLength = 2000; text.rows = 2; text.placeholder = 'Talk it over…'; text.setAttribute('aria-label', 'Your message');
+    const acts = el('div', 'h-actions'), send = el('button', 'go', 'Send'); send.type = 'button';
+    const left = el('p', 'h-talk-note', '');
+    acts.append(left, send); left.style.marginRight = 'auto'; left.style.alignSelf = 'center';
+    panel.append(head, log, prop, err, text, acts);
+    let state = null;
+    const close = () => { back.remove(); panel.remove(); document.removeEventListener('keydown', onKey); this.talkOpen = null; if (opener && opener.focus) opener.focus(); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    x.onclick = close; back.onclick = close;
+    document.addEventListener('keydown', onKey);
+    this.talkOpen = { close };
+    const draw = (thinking) => {
+      const msgs = (state && state.messages) || [];
+      const rows = msgs.map(m => el('p', 'h-talk-msg ' + (m.role === 'alex' ? 'alex' : m.role === 'error' ? 'error' : 'agent'), m.text));
+      if (!msgs.length && !thinking) rows.push(el('p', 'h-talk-msg wait', state && state.question ? `The question: ${state.question}` : 'Ask anything about this ticket.'));
+      if (thinking) rows.push(el('p', 'h-talk-msg wait', 'Thinking…'));
+      log.replaceChildren(...rows); log.scrollTop = log.scrollHeight;
+      const p = state && state.proposal;
+      prop.hidden = !p;
+      if (p) {
+        // A close: two buttons, and Alex's tap picks the status; the model's suggestion is only shown first (Alex, 2026-12-23).
+        const isClose = String(p.next).startsWith('close-');
+        const choices = !isClose ? [['Save', null]] : p.next === 'close-wontdo' ? [['Close as won’t do', 'wont-do'], ['Close as done', 'done']] : [['Close as done', 'done'], ['Close as won’t do', 'wont-do']];
+        const pa = el('div', 'h-actions');
+        const btns = choices.map(([label, how], i) => { const b = el('button', i ? '' : 'go', label); b.type = 'button'; b.dataset.close = how || ''; return b; });
+        pa.append(...btns);
+        prop.replaceChildren(el('p', 'h-talk-note', 'Proposed decision'), el('p', '', p.summary), el('p', 'h-talk-note', isClose ? 'Next: close the ticket' : 'Next: ' + ((state.outcomes || {})[p.next] || p.next)), pa);
+        btns.forEach((save, i) => { save.onclick = async () => {
+          btns.forEach(b => { b.disabled = true; }); err.hidden = true;
+          const how = choices[i][1];
+          let r = null, j = null;
+          try { r = await fetch(`/api/decisions/${encodeURIComponent(t.id)}/talk/save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposalAt: p.at, ...(how ? { close: how } : {}) }) }); j = await r.json().catch(() => null); } catch (e) { /* below */ }
+          if (r && r.ok) { close(); this.decTalks = (this.decTalks || []).filter(y => y.id !== t.id); this.loadDecisions(); return; }
+          btns.forEach(b => { b.disabled = false; }); err.textContent = (j && j.error) || 'That didn’t save. Try again.'; err.hidden = false;
+        }; });
+      }
+      const turns = state ? state.turnsLeft : null;
+      left.textContent = turns != null && turns <= 5 ? `${turns} messages left` : '';
+      send.disabled = !!thinking || turns === 0;
+    };
+    this.append(back, panel);   // inside ada-home, so the card's colour tokens apply
+    draw(true);
+    let r = null;
+    try { r = await fetch(`/api/decisions/${encodeURIComponent(t.id)}/talk`); state = await r.json().catch(() => null); } catch (e) { /* below */ }
+    if (!r || !r.ok) { err.textContent = (state && state.error) || 'Couldn’t open the talk.'; err.hidden = false; state = null; draw(false); send.disabled = true; return; }
+    draw(false); text.focus();
+    send.onclick = async () => {
+      const message = text.value.trim();
+      if (!message) { err.textContent = 'Type a message first.'; err.hidden = false; text.focus(); return; }
+      err.hidden = true;
+      state = { ...state, messages: [...state.messages, { role: 'alex', text: message }] };
+      text.value = ''; draw(true);
+      let res = null, j = null;
+      try { res = await fetch(`/api/decisions/${encodeURIComponent(t.id)}/talk`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }) }); j = await res.json().catch(() => null); } catch (e) { /* below */ }
+      if (j && Array.isArray(j.messages)) state = j;
+      else { state = { ...state, messages: state.messages.slice(0, -1) }; text.value = message; err.textContent = (j && j.error) || 'That didn’t send. Try again.'; err.hidden = false; }
+      draw(false); text.focus();
+    };
+    text.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send.onclick(); };
+  }
+
+  closeTalk() { if (this.talkOpen) this.talkOpen.close(); }
 
   // Just answered: what was sent, and an Edit button until the minute is up (the server locks it then too).
   decSentRow(x) {
