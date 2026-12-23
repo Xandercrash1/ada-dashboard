@@ -150,3 +150,33 @@ test('the card cannot deploy or tick anything: the module starts no process and 
   const src = fs.readFileSync(path.join(__dirname, 'decisions.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   assert.doesNotMatch(src, /child_process|spawn|exec\(|deploy-ticket|promote|todo-store|upsertAutoTask|resolveAuto|complete/);
 });
+
+test('a status note that only names Alex is not shown as a question (fb-1798065677363)', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-st', type: 'bug', title: 'Status', needsAlex: true, stage: 'failed', notes: '[pm] 2026-12-23 10:00: re-queued as approved (Alex OK).' });
+  h.add({ id: 'fb-mix', type: 'bug', title: 'Mix', needsAlex: true, notes: '[pm] 2026-12-23 09:00: Keep the old page?\n[pm] 2026-12-23 10:00: re-queued (Alex OK).' });
+  h.add({ id: 'fb-bld', type: 'bug', title: 'Builder', needsAlex: true, notes: '[loop] 2026-12-22T23:08: the builder needs Alex: red or blue' });
+  const q = Object.fromEntries((await h.call('GET', '/api/decisions')).json.items.map((i) => [i.id, i.question]));
+  assert.strictEqual(q['fb-st'], 'Nothing was asked. Latest note: re-queued as approved (Alex OK).');
+  assert.strictEqual(q['fb-mix'], 'Keep the old page?', 'the real question wins over a later status note');
+  assert.strictEqual(q['fb-bld'], 'the builder needs Alex: red or blue', 'the builder marker still counts without a "?"');
+});
+
+test('"build it" style answers on an approved or failed ticket go back to the builder; other answers still go to pm', async () => {
+  const h = await harness();
+  const note = '[pm] 2026-12-23 10:00: re-queued as approved (Alex OK).';
+  for (const [id, stage, answer] of [['a1', 'approved', 'build it'], ['a2', 'failed', 'Go ahead.'], ['a3', 'failed', 'yes'], ['a4', 'approved', "make sure it's built"]]) h.add({ id, type: 'bug', title: id, needsAlex: true, stage, notes: note });
+  for (const [id, stage, answer] of [['a1', 'approved', 'build it'], ['a2', 'failed', 'Go ahead.'], ['a3', 'failed', 'yes'], ['a4', 'approved', "make sure it's built"]]) {
+    const r = await h.call('POST', `/api/decisions/${id}/answer`, { answer });
+    assert.strictEqual(r.json.stage, 'approved', answer); assert.strictEqual(h.get(id).stage, 'approved'); assert.strictEqual(h.get(id).needsAlex, false);
+  }
+  h.add({ id: 'b1', type: 'bug', title: 'b1', needsAlex: true, stage: 'failed', notes: note });
+  h.add({ id: 'b2', type: 'bug', title: 'b2', needsAlex: true, stage: 'failed', notes: note });
+  h.add({ id: 'b3', type: 'bug', title: 'b3', needsAlex: true, stage: 'failed', notes: '[pm] 2026-12-23 10:00: Alex, keep the old page?' });
+  h.add({ id: 'b4', type: 'bug', title: 'b4', needsAlex: true, stage: 'proposed', notes: note });
+  await h.call('POST', '/api/decisions/b1/answer', { answer: 'use blue instead' });
+  await h.call('POST', '/api/decisions/b2/answer', { answer: 'see me' });
+  await h.call('POST', '/api/decisions/b3/answer', { answer: 'yes' });
+  await h.call('POST', '/api/decisions/b4/answer', { answer: 'build it' });
+  assert.deepStrictEqual(['b1', 'b2', 'b3', 'b4'].map((id) => h.get(id).stage), ['pm', 'pm', 'pm', 'pm'], 'free text, see me, a yes to a real pm question, and a non-queued stage stay with pm');
+});

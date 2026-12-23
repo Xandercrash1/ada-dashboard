@@ -21,6 +21,9 @@ const MAX_ANSWER = 2000;
 const TZ = 'America/New_York';
 const BUILDER_ASK = /^\[loop\][^\n]*the builder needs Alex/;
 const SEE_ME = /\bsee me\b/i;   // anywhere in the answer, not only on its own (Alex, 2026-12-23)
+// "build it" style answers: they only mean "go build it" on a ticket that is in the builder's queue (approved or failed).
+const BUILD_IT = /\b(build it|rebuild it|make sure it'?s built|go ahead and build)\b/i;
+const PLAIN_YES = /^(yes|yep|yeah|ok|okay|sure|go ahead|go for it|do it)\b[\s.!,]*(please|thanks)?[\s.!]*$/i;
 const SEE_ME_ONLY = /^see me[.!]?$/i;
 
 // "2026-12-23 00:41" Eastern, the same shape as the [pm] notes.
@@ -30,14 +33,22 @@ function stamp(d) {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 const lines = (tk) => String(tk.notes || '').split('\n');
-// The question it is waiting on: the last [loop]/[pm] note that asks Alex (names him or asks something), else the
-// last [loop]/[pm] note, else the body. The "[loop] <time>:" prefix is dropped and the text shortened.
+const PREFIX = /^\[(loop|pm)\]\s*(\d{4}-\d\d-\d\d([T ][0-9:x.Z]*)?\s*(\([^)]*\))?)?:?\s*/;
+const shorten = (text) => (text.length > 280 ? text.slice(0, 279).trimEnd() + '…' : text);
+// The last [loop]/[pm] line that really asks something: it contains a "?", or it is the builder's "needs Alex" marker.
+// A status note that merely names Alex ("re-queued as approved (Alex OK)") is not a question (fb-1798065677363).
+function realQuestion(tk) {
+  const asks = lines(tk).filter((l) => /^\[(loop|pm)\]/.test(l) && (BUILDER_ASK.test(l) || l.includes('?')));
+  return asks.length ? shorten(asks.at(-1).replace(PREFIX, '').trim()) : null;
+}
+// The question it is waiting on: the last real question, else (nothing was asked) the latest [loop]/[pm] note shown as
+// a note, else the body's first line. The "[loop] <time>:" prefix is dropped and the text shortened.
 function questionOf(tk) {
+  const q = realQuestion(tk);
+  if (q) return q;
   const own = lines(tk).filter((l) => /^\[(loop|pm)\]/.test(l));
-  const asks = own.filter((l) => /\bAlex\b|\?/.test(l));
-  const raw = asks.at(-1) || own.at(-1) || String(tk.body || '').split('\n')[0];
-  const text = raw.replace(/^\[(loop|pm)\]\s*(\d{4}-\d\d-\d\d([T ][0-9:x.Z]*)?\s*(\([^)]*\))?)?:?\s*/, '').trim();
-  return text.length > 280 ? text.slice(0, 279).trimEnd() + '…' : text;
+  if (own.length) return shorten('Nothing was asked. Latest note: ' + own.at(-1).replace(PREFIX, '').trim());
+  return shorten(String(tk.body || '').split('\n')[0].trim());
 }
 // A builder question: the nightly builder's "needs Alex" note is the latest ask and Alex hasn't answered since.
 const isBuilderQuestion = (tk) => { const ls = lines(tk); return ls.findLastIndex((l) => BUILDER_ASK.test(l)) > ls.findLastIndex((l) => /^\[alex\]/.test(l)); };
@@ -49,7 +60,12 @@ function create({ tickets, isAdminReq, clock = () => new Date() }) {
   // Where an answer sends the ticket, and the note line that records it.
   function route(tk, answer, fromStage, at) {
     if (SEE_ME.test(answer)) return { stage: 'pm', line: SEE_ME_ONLY.test(answer) ? `[alex] ${at}: see me. Alex wants to talk this over; the VPS PM raises it in chat.` : `[alex] ${at}: ${answer} (see me: Alex wants to talk this over)` };
-    return { stage: isBuilderQuestion(tk) ? fromStage : 'pm', line: `[alex] ${at}: ${answer}` };
+    // Back to the builder's queue (stage kept) for a builder question, and for a plain "build it" on an approved or failed
+    // ticket. A bare "yes" counts only when no real question was asked (a give-back or status note), so it can't be
+    // mistaken for the answer to a PM question. Anything else free-text goes to pm.
+    const queued = fromStage === 'approved' || fromStage === 'failed';
+    const build = queued && answer.length <= 80 && !answer.includes('?') && (BUILD_IT.test(answer) || (PLAIN_YES.test(answer) && !realQuestion(tk)));
+    return { stage: isBuilderQuestion(tk) ? fromStage : build ? 'approved' : 'pm', line: `[alex] ${at}: ${answer}` };
   }
   const setStage = (tk, stage) => { if (stage) tk.stage = stage; else delete tk.stage; };
   function checkAnswer(body) {
