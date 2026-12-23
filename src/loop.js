@@ -76,10 +76,13 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
     });
   }
 
+  // Waiting for Alex's yes: proposed ideas, plus open non-bug tickets nobody has staged yet (bugs are built without approval).
+  const awaitsYes = (t) => t.stage === 'proposed' || (!t.stage && t.type !== 'bug');
+
   app.get('/api/loop/proposals', (req, res) => {
     if (adminOnly(req, res)) return;
     const now = new Date().toISOString();
-    res.json(tickets.read().filter((t) => t.stage === 'proposed' && !isClosed(t) && !(t.laterUntil && t.laterUntil > now))
+    res.json(tickets.read().filter((t) => awaitsYes(t) && !isClosed(t) && !(t.laterUntil && t.laterUntil > now))
       .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)));
   });
 
@@ -92,7 +95,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
       r = tickets.mutate((items) => {
         const tk = items.find((i) => i.id === req.params.id);
         if (!tk) return { error: 'Ticket not found', code: 404 };
-        if (tk.stage !== 'proposed') return { error: `This ticket isn't waiting for a yes (stage: ${tk.stage || 'none'}).`, code: 409 };
+        if (!awaitsYes(tk) || isClosed(tk)) return { error: `This ticket isn't waiting for a yes (stage: ${tk.stage || 'none'}).`, code: 409 };
         if (action === 'approve') { tk.stage = 'approved'; delete tk.laterUntil; tk.notes = noteOn(tk, `[loop] ${at}: Alex approved it; the nightly builder takes it when it's among the oldest.`); }
         else if (action === 'decline') { tickets.applyUpdate(tk, { status: 'wont-do', stage: 'declined', processedBy: 'alex' }); tk.notes = noteOn(tk, `[loop] ${at}: Alex declined it; it won't be proposed again.`); }
         else if (action === 'later') { tk.laterUntil = new Date(Date.now() + 7 * 864e5).toISOString(); tk.notes = noteOn(tk, `[loop] ${at}: Alex said later; back on the card in a week.`); }

@@ -174,6 +174,40 @@ test('approving after "later" clears the snooze', async () => {
   assert.strictEqual(h.tickets.read()[0].laterUntil, undefined);
 });
 
+test('proposals also list open stage-less non-bug tickets; bugs and staged ones stay off', async () => {
+  const h = harness();
+  const idea = mk(h, { title: 'plain idea' });
+  const chore = mk(h, { type: 'chore', title: 'plain chore' });
+  const snoozed = mk(h, { title: 'snoozed plain' });
+  const closed = mk(h, { title: 'closed plain' });
+  const bug = mk(h, { type: 'bug', title: 'a bug' });
+  mk(h, { title: 'approved', stage: 'approved' });
+  h.tickets.mutate((items) => { items.find((i) => i.id === snoozed.id).laterUntil = new Date(Date.now() + 864e5).toISOString(); });
+  h.tickets.update(closed.id, { status: 'done' });
+  const titles = (await call(h.app, 'GET', '/api/loop/proposals')).json.map((t) => t.title).sort();
+  assert.deepStrictEqual(titles, ['plain chore', 'plain idea']);
+  assert.ok(!titles.includes(bug.title));
+  assert.ok(idea && chore);
+});
+
+test('approve / decline / later work on stage-less tickets; bugs and closed ones are refused', async () => {
+  const h = harness();
+  const ap = mk(h, { title: 'ap' }), de = mk(h, { type: 'chore', title: 'de' }), la = mk(h, { title: 'la' });
+  const bug = mk(h, { type: 'bug' }), cl = mk(h); h.tickets.update(cl.id, { status: 'done' });
+  const url = (t) => `/api/feedback/${t.id}/proposal`;
+  const get = (t) => h.tickets.read().find((i) => i.id === t.id);
+  assert.strictEqual((await call(h.app, 'POST', url(ap), { action: 'approve' })).status, 200);
+  assert.strictEqual(get(ap).stage, 'approved'); assert.match(get(ap).notes, /Alex approved/);
+  assert.strictEqual((await call(h.app, 'POST', url(de), { action: 'decline' })).status, 200);
+  assert.strictEqual(get(de).stage, 'declined'); assert.strictEqual(get(de).status, 'wont-do');
+  assert.strictEqual((await call(h.app, 'POST', url(la), { action: 'later' })).status, 200);
+  assert.ok(get(la).laterUntil); assert.ok(!get(la).stage);
+  assert.ok(!(await call(h.app, 'GET', '/api/loop/proposals')).json.some((t) => t.id === la.id));
+  assert.strictEqual((await call(h.app, 'POST', url(bug), { action: 'approve' })).status, 409);
+  assert.strictEqual((await call(h.app, 'POST', url(cl), { action: 'approve' })).status, 409);
+  assert.ok(!get(bug).stage);
+});
+
 // --- the loop-deploy rule, run through the real automation so "origin" is what the server really passes -------------
 function ruleHarness(opts) {
   A.rules.clear();
