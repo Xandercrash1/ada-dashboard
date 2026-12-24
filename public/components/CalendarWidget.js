@@ -6,10 +6,18 @@ class AdaCalendar extends HTMLElement {
   constructor() {
     super();
     this.agenda = null;
+    this.failed = false;
+    this.lastGood = null;
   }
 
   connectedCallback() {
     this.classList.add("block", "w-full", "h-full");
+    if (!this._retryBound) {
+      this._retryBound = true;
+      this.addEventListener('click', (e) => {
+        if (this.failed && e.target && e.target.closest && e.target.closest('[data-retry]')) this.fetchEvents();
+      });
+    }
     this.render();
     this.fetchEvents();
     this._poll = setInterval(() => this.fetchEvents(), 5 * 60 * 1000);
@@ -22,11 +30,14 @@ class AdaCalendar extends HTMLElement {
   async fetchEvents() {
     try {
       const res = await fetch('/api/agenda?days=7');
-      if (res.ok) {
-        this.agenda = await res.json();
-        this.render();
-      }
-    } catch (e) {}
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      this.agenda = await res.json();
+      this.failed = false;
+      this.lastGood = Date.now();
+    } catch (e) {
+      this.failed = true;
+    }
+    this.render();
   }
 
   static get observedAttributes() { return ['theme', 'accent']; }
@@ -79,15 +90,19 @@ class AdaCalendar extends HTMLElement {
             <i class="fa-regular fa-calendar text-sm"></i>
             <span class="text-xs font-bold uppercase tracking-wider">Agenda</span>
           </div>
-          <span class="text-[10px] text-gray-500 font-semibold" title="${feedError ? 'Feed error: ' + this.esc(feedError.error) : ''}">
+          ${this.failed ? `<button type="button" data-retry class="text-[10px] text-gray-500 font-semibold cursor-pointer" title="${this.lastGood ? 'Last updated ' + this.esc(new Date(this.lastGood).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' })) : 'Never loaded'}">
+            <i class="fa-solid fa-triangle-exclamation text-amber-500 mr-1"></i>Couldn't refresh · tap to retry
+          </button>` : `<span class="text-[10px] text-gray-500 font-semibold" title="${feedError ? 'Feed error: ' + this.esc(feedError.error) : ''}">
             ${feedError ? `<i class="fa-solid fa-triangle-exclamation text-amber-500 mr-1"></i>` : ''}Next 7 days
-          </span>
+          </span>`}
         </div>
         <div class="flex-1 overflow-y-auto custom-scrollbar pr-1 space-y-3">
     `;
 
     if (!this.agenda) {
-      html += `<div class="h-full flex items-center justify-center text-gray-500 text-xs opacity-60"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Loading agenda…</div>`;
+      html += this.failed
+        ? `<div class="h-full flex items-center justify-center text-gray-500 text-xs opacity-60">No agenda to show</div>`
+        : `<div class="h-full flex items-center justify-center text-gray-500 text-xs opacity-60"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Loading agenda…</div>`;
     } else if (events.length === 0) {
       html += `
         <div class="h-full flex flex-col items-center justify-center text-gray-500 space-y-2 opacity-50 pt-4">
