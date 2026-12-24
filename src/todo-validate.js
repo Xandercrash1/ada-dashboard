@@ -124,6 +124,35 @@ function normalizeTask(raw, existing) {
     else releaseBusinessDays = n;
   }
 
+  // Follow-up (task-automation.js): when this task is checked off, create the next one. null/empty clears it.
+  const thenRaw = pick('then', null);
+  let then = null;
+  if (thenRaw !== null && thenRaw !== undefined && thenRaw !== '') {
+    if (typeof thenRaw !== 'object' || Array.isArray(thenRaw)) errors.push('then must be an object like {name, project, dueInDays, notes} (or null)');
+    else if (type === 'recurring') errors.push('a recurring task cannot have a "then" follow-up');
+    else {
+      const tName = typeof thenRaw.name === 'string' ? thenRaw.name.trim() : '';
+      if (!tName) errors.push('then.name is required');
+      else if (tName.length > 200) errors.push('then.name must be at most 200 characters');
+      const out = { name: tName };
+      if (thenRaw.project !== undefined && thenRaw.project !== null && thenRaw.project !== '') {
+        if (typeof thenRaw.project !== 'string' || !thenRaw.project.trim()) errors.push('then.project must be a non-empty string');
+        else out.project = thenRaw.project.trim();
+      }
+      const d = thenRaw.dueInDays;
+      if (d !== undefined && d !== null && d !== '') {
+        const n = typeof d === 'string' && /^\d+$/.test(d.trim()) ? Number(d) : d;
+        if (!Number.isInteger(n) || n < 0 || n > 365) errors.push('then.dueInDays must be a whole number from 0 to 365');
+        else out.dueInDays = n;
+      }
+      if (thenRaw.notes !== undefined && thenRaw.notes !== null && thenRaw.notes !== '') {
+        if (typeof thenRaw.notes !== 'string') errors.push('then.notes must be text');
+        else out.notes = thenRaw.notes;
+      }
+      then = out;
+    }
+  }
+
   const task = {
     type,
     name,
@@ -132,6 +161,7 @@ function normalizeTask(raw, existing) {
     devices,
     waitsFor,
     releaseBusinessDays,
+    then,
     priority: typeof priority === 'string' && priority ? priority : 'Low',
     notes,
     tags,

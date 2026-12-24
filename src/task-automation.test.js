@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const engine = require('./todo-engine');
 const A = require('./task-automation');
+const { normalizeTask } = require('./todo-validate');
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-test-'));
@@ -129,6 +130,21 @@ test('then-chains create the next task; a hand-ticked chain never hits the cap, 
   store.writeTasks([sched('y', { then: { name: 'deep' } })]);
   auto.completeLocked(store.readTasks(), store.readTasks()[0], { source: 'automation:test', depth: 3 });   // an automation already 3 deep
   assert.ok(rd('automation-dead.json').some((d) => /deeper than 3/.test(d.why)));
+});
+
+test('a task created with then through normalizeTask makes exactly one follow-up, even if completed twice', () => {
+  reset(); const { store, auto } = setup();
+  const { task, errors } = normalizeTask({ type: 'scheduled', name: 'Order part', project: 'Home', dueDate: '2026-11-24', then: { name: 'Install part', dueInDays: 3 } }, null);
+  assert.ok(task, JSON.stringify(errors));
+  const order = { id: 'order', ...task };
+  store.writeTasks([order]);
+  auto.completeLocked(store.readTasks(), order);
+  const follow = store.readTasks().filter((t) => t.autoKind === 'then');
+  assert.strictEqual(store.readTasks().length, 1); assert.strictEqual(follow.length, 1);
+  assert.strictEqual(follow[0].name, 'Install part'); assert.strictEqual(follow[0].project, 'Home'); assert.strictEqual(follow[0].dueDate, '2026-11-27');
+  store.writeTasks(store.readTasks().concat(order));   // the same task comes back and is checked off again
+  auto.completeLocked(store.readTasks(), order);
+  assert.strictEqual(store.readTasks().filter((t) => t.autoKind === 'then').length, 1);
 });
 
 test('a broken automation file never blocks a completion; it is set aside and started fresh', () => {

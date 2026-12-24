@@ -84,6 +84,10 @@ function cmdAdd(args) {
     releaseBusinessDays: args['release-business-days'],
     priority: args.priority,
     notes: args.notes,
+    // --then-name "Install part" [--then-days 3]: when this is checked off, create that task
+    ...(args['then-name'] !== undefined || args['then-days'] !== undefined
+      ? { then: { name: args['then-name'] === true ? '' : args['then-name'], ...(args['then-days'] !== undefined ? { dueInDays: args['then-days'] } : {}) } }
+      : {}),
     frequency: args.frequency,
     nextDue: args['next-due'] || args.due,
     dueDate: args.due,
@@ -258,7 +262,7 @@ function main() {
       default:
         process.stderr.write(
           'Usage: todo-cli.js <add|list|complete|claim|today|automation> [...args] [--json]\n' +
-          '  add --project P --type recurring|scheduled|backlog --name N [--due YYYY-MM-DD] [--next-due YYYY-MM-DD] [--frequency "..."] [--time "8:00pm"] [--device mac|adaone|adatwo|mac,adaone|any] [--waits-for TASK_ID] [--release-business-days N] [--priority High|Medium|Low] [--notes "..."] [--skippable true|false] [--end-date YYYY-MM-DD] [--added YYYY-MM-DD]\n' +
+          '  add --project P --type recurring|scheduled|backlog --name N [--due YYYY-MM-DD] [--next-due YYYY-MM-DD] [--frequency "..."] [--time "8:00pm"] [--device mac|adaone|adatwo|mac,adaone|any] [--waits-for TASK_ID] [--release-business-days N] [--then-name "next task" [--then-days N]] [--priority High|Medium|Low] [--notes "..."] [--skippable true|false] [--end-date YYYY-MM-DD] [--added YYYY-MM-DD]\n' +
           '  list [--project P] [--type T]\n' +
           '  complete <id>\n' +
           '  claim <id> --device X   (a task listing several computers goes to the first that claims it)\n' +

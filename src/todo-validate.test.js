@@ -52,3 +52,31 @@ test('stored legacy values do not block unrelated edits', () => {
   assert.ok(normalizeTask({ priority: 'urgent' }, ex).errors);
   assert.ok(normalizeTask({ dueTime: '15:30' }, ex).errors);
 });
+
+test('then follow-up: valid values are kept and cleaned', () => {
+  assert.strictEqual(sched({}).task.then, null);
+  const r = sched({ then: { name: '  Install part ', dueInDays: '3', project: 'Home', notes: 'n' } });
+  assert.deepStrictEqual(r.task.then, { name: 'Install part', project: 'Home', dueInDays: 3, notes: 'n' });
+  assert.deepStrictEqual(sched({ then: { name: 'x', dueInDays: 0 } }).task.then, { name: 'x', dueInDays: 0 });
+  assert.deepStrictEqual(sched({ then: { name: 'x', dueInDays: 365 } }).task.then, { name: 'x', dueInDays: 365 });
+});
+
+test('then follow-up: invalid values are refused', () => {
+  assert.ok(sched({ then: {} }).errors);
+  assert.ok(sched({ then: { name: '  ' } }).errors);
+  assert.ok(sched({ then: { name: 'x'.repeat(201) } }).errors);
+  assert.ok(sched({ then: { name: 'x'.repeat(200) } }).task);
+  for (const d of [-1, 366, 1.5, 'soon']) assert.ok(sched({ then: { name: 'x', dueInDays: d } }).errors, String(d));
+  assert.ok(sched({ then: 'Install part' }).errors);
+});
+
+test('then follow-up: null clears it on edit, and an unrelated edit keeps it', () => {
+  const ex = { id: 'task-1', ...sched({ then: { name: 'Install part', dueInDays: 2 } }).task };
+  assert.strictEqual(normalizeTask({ then: null }, ex).task.then, null);
+  assert.deepStrictEqual(normalizeTask({ notes: 'x' }, ex).task.then, { name: 'Install part', dueInDays: 2 });
+});
+
+test('then follow-up: refused on recurring tasks', () => {
+  assert.ok(recur({ then: { name: 'x' } }).errors);
+  assert.strictEqual(recur({ then: null }).task.then, null);
+});
