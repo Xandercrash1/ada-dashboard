@@ -510,6 +510,12 @@ class HomeView extends HTMLElement {
     const li = el('li', slide ? 'h-dec-in' : ''), box = el('div', 'h-dec');
     const id = 'h-dec-' + t.id;
     const title = el('p', 'h-notice-title', t.title), q = el('p', 'h-note', t.question || '');
+    let more = null;
+    if (t.fullQuestion) {
+      more = el('button', 'h-link', 'Show all'); more.type = 'button';
+      let open = false;
+      more.onclick = () => { open = !open; q.textContent = open ? t.fullQuestion : (t.question || ''); more.textContent = open ? 'Show less' : 'Show all'; };
+    }
     const label = el('label', '', 'Your answer'); label.htmlFor = id; label.className = 'h-note';
     const text = el('textarea'); text.id = id; text.maxLength = 2000; text.rows = 3; text.placeholder = 'Type your answer, or “see me” to talk it over';
     text.value = this.decDrafts.get(t.id) || ''; text.oninput = () => this.decDrafts.set(t.id, text.value);
@@ -535,7 +541,7 @@ class HomeView extends HTMLElement {
     };
     const talk = el('button', '', 'Talk it over'); talk.type = 'button'; talk.onclick = () => this.openTalk(t);
     acts.append(go, talk);
-    box.append(title, q, label, text, err, acts); li.append(box);
+    box.append(title, q, ...(more ? [more] : []), label, text, err, acts); li.append(box);
     return li;
   }
 

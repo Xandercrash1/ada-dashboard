@@ -30,6 +30,19 @@ async function harness() {
   return { tickets, call, add, get, tick: (ms) => { now += ms; } };
 }
 
+test('a question over 280 characters also comes whole as fullQuestion (capped at 1500); a short one has no such field', async () => {
+  const h = await harness();
+  const text = 'the builder needs Alex: ' + 'y'.repeat(600);
+  h.add({ id: 'fb-long', type: 'bug', title: 'Long', needsAlex: true, createdAt: '2026-12-20T10:00:00Z', notes: '[loop] 2026-12-22T23:08: ' + text });
+  h.add({ id: 'fb-huge', type: 'bug', title: 'Huge', needsAlex: true, createdAt: '2026-12-21T10:00:00Z', notes: '[loop] 2026-12-22T23:08: the builder needs Alex: ' + 'z'.repeat(3000) });
+  h.add({ id: 'fb-short', type: 'bug', title: 'Short', needsAlex: true, createdAt: '2026-12-22T10:00:00Z', notes: '[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?' });
+  const items = (await h.call('GET', '/api/decisions')).json.items;
+  assert.ok(items[0].question.length <= 280 && items[0].question.endsWith('…'));
+  assert.strictEqual(items[0].fullQuestion, text);
+  assert.ok(items[1].fullQuestion.length <= 1500 && items[1].fullQuestion.endsWith('…'));
+  assert.strictEqual('fullQuestion' in items[2], false);
+});
+
 test('only the admin account sees or uses it: every route answers 403 for others and changes nothing', async () => {
   const h = await harness();
   h.add({ id: 'fb-1', type: 'feature', title: 'Pick a colour', needsAlex: true, stage: 'approved', notes: '[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?' });

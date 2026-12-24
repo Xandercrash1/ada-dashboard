@@ -34,21 +34,28 @@ function stamp(d) {
 }
 const lines = (tk) => String(tk.notes || '').split('\n');
 const PREFIX = /^\[(loop|pm)\]\s*(\d{4}-\d\d-\d\d([T ][0-9:x.Z]*)?\s*(\([^)]*\))?)?:?\s*/;
-const shorten = (text) => (text.length > 280 ? text.slice(0, 279).trimEnd() + '…' : text);
+const shorten = (text, max = 280) => (text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text);
 // The last [loop]/[pm] line that really asks something: it contains a "?", or it is the builder's "needs Alex" marker.
 // A status note that merely names Alex ("re-queued as approved (Alex OK)") is not a question (fb-1798065677363).
-function realQuestion(tk) {
+function realQuestion(tk, max) {
   const asks = lines(tk).filter((l) => /^\[(loop|pm)\]/.test(l) && (BUILDER_ASK.test(l) || l.includes('?')));
-  return asks.length ? shorten(asks.at(-1).replace(PREFIX, '').trim()) : null;
+  return asks.length ? shorten(asks.at(-1).replace(PREFIX, '').trim(), max) : null;
 }
 // The question it is waiting on: the last real question, else (nothing was asked) the latest [loop]/[pm] note shown as
 // a note, else the body's first line. The "[loop] <time>:" prefix is dropped and the text shortened.
-function questionOf(tk) {
-  const q = realQuestion(tk);
+function questionOf(tk, max) {
+  const q = realQuestion(tk, max);
   if (q) return q;
   const own = lines(tk).filter((l) => /^\[(loop|pm)\]/.test(l));
-  if (own.length) return shorten('Nothing was asked. Latest note: ' + own.at(-1).replace(PREFIX, '').trim());
-  return shorten(String(tk.body || '').split('\n')[0].trim());
+  if (own.length) return shorten('Nothing was asked. Latest note: ' + own.at(-1).replace(PREFIX, '').trim(), max);
+  return shorten(String(tk.body || '').split('\n')[0].trim(), max);
+}
+const FULL_QUESTION = 1500;
+// The longer text, only when the short one was cut.
+function itemOf(t) {
+  const item = { id: t.id, title: t.title, question: questionOf(t), createdAt: t.createdAt };
+  if (item.question.endsWith('…')) { const full = questionOf(t, FULL_QUESTION); if (full !== item.question) item.fullQuestion = full; }
+  return item;
 }
 // A builder question: the nightly builder's "needs Alex" note is the latest ask and Alex hasn't answered since.
 const isBuilderQuestion = (tk) => { const ls = lines(tk); return ls.findLastIndex((l) => BUILDER_ASK.test(l)) > ls.findLastIndex((l) => /^\[alex\]/.test(l)); };
@@ -84,7 +91,7 @@ function create({ tickets, isAdminReq, clock = () => new Date(), sync = () => {}
       const now = clock().getTime();
       const items = list.filter((t) => t.needsAlex && !isClosed(t))
         .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-        .map((t) => ({ id: t.id, title: t.title, question: questionOf(t), createdAt: t.createdAt }));
+        .map(itemOf);
       const recent = list.filter((t) => t.alexAnswer && now - Date.parse(t.alexAnswer.at) < EDIT_MS && !t.needsAlex && !isClosed(t))
         .map((t) => ({ id: t.id, title: t.title, answer: t.alexAnswer.text, editableUntil: editableUntil(t) }));
       res.json({ items, recent });
