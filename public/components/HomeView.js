@@ -40,7 +40,7 @@ ada-home .h-task span { min-width: 0; overflow-wrap: anywhere; }
 ada-home .h-task input:checked + span { color: var(--h-muted); text-decoration: line-through; }
 ada-home .h-late { flex: none; margin-left: auto; font-size: .8125rem; color: var(--h-warn); }
 ada-home .h-event { display: flex; gap: 12px; align-items: baseline; min-height: 48px; padding-block: 12px; }
-ada-home .h-event time { flex: none; width: 4.5rem; color: var(--h-muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
+ada-home .h-event time { flex: none; min-width: 4.5rem; width: auto; white-space: nowrap; color: var(--h-muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 ada-home .h-event .h-who { flex: none; margin-left: auto; color: var(--h-muted); font-size: .75rem; }
 ada-home .h-event span { min-width: 0; overflow-wrap: anywhere; }
 ada-home .h-event { flex-wrap: wrap; }
