@@ -63,6 +63,8 @@ function processCompletion(subs, tasks, completedTask, now, today, completed = [
   if (subs[idx].status === 'cancelled') return { subs, tasks, changed: false, autopayTask: null };
   // Already on the card (e.g. a task-automation retry after the autopay task was done): nothing to do. Mac PM OK, 2026-11-24.
   if (subs[idx].onCard) return { subs, tasks, changed: false, autopayTask: null };
+  // A row with no price can't be counted in the autopay figure, so it stays off the card until it has one.
+  if (subs[idx].price == null) return { subs, tasks, changed: false, autopayTask: null };
   return applyOnCard(subs, tasks, idx, now, today, `Generated when '${completedTask.name}' was checked off.`, completed);
 }
 
@@ -400,6 +402,7 @@ function markOnCardLocked(id, completeScheduled) {
     };
     if (subs[idx].toFind) return { status: 409, body: { error: 'Still to find: add its price first' } };
     if (subs[idx].onCard) return finish(subs, tasks);
+    if (subs[idx].price == null) return { status: 409, body: { error: 'Add its price first' } };
     const sw = subs[idx].switchTaskId && tasks.find(t => t.id === subs[idx].switchTaskId && t.type !== 'recurring');
     if (sw) {
       completeScheduled(tasks, sw);   // fires onTaskCompleted -> flips onCard, creates/updates autopay
@@ -538,6 +541,7 @@ function editSubscription(id, value, completeScheduled) {
     if (value.toFind === true && !subs[idx].toFind) return { status: 409, body: { error: 'Only a row added as still-to-find can be one' } };
     if (value.toFind === true && value.price != null) return { status: 400, body: { error: 'a still-to-find row has no price yet' } };
     if (value.onCard === true && subs[idx].toFind && value.toFind !== false && value.price == null) return { status: 409, body: { error: 'Still to find: add its price first' } };
+    if (value.onCard === true && !subs[idx].onCard && (value.price !== undefined ? value.price : subs[idx].price) == null) return { status: 409, body: { error: 'Add its price first' } };
     const now = new Date(), today = todoEngine.todayString();
     const completed = todoStore.readCompleted();
     const r = planEdit(subs, todoStore.readTasks(), completed, idx, value, now, today);

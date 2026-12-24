@@ -194,6 +194,17 @@ check('totals: empty', subs.computeTotals([]).autopay, 40);
     const entry = complete(todoStore.readTasks(), todoStore.readTasks()[0]);
     check('completion: unlinked task logged and removed', [todoStore.readTasks().map(t => t.id), todoStore.readCompleted().map(c => c.taskId), entry.name], [['p2'], ['p1'], 'Plain']);
     check('completion: unlinked leaves subscriptions untouched', subs.readSubscriptions()[0].onCard, false);
+
+    // 6. a row with no price can't go on the card (the autopay figure would leave it out)
+    seed([row('np', null, 'monthly', false, 't1')], [sched('t1', 'Switch np to the subscription card')]);
+    res = subs.markOnCard('np', complete);
+    check('on-card: blank price -> 409, still off the card', [res.status, res.body.error, subs.readSubscriptions()[0].onCard], [409, 'Add its price first', false]);
+    res = subs.editSubscription('np', { onCard: true }, complete);
+    check('patch onCard: blank price -> 409, still off the card', [res.status, res.body.error, subs.readSubscriptions()[0].onCard, todoStore.readTasks().length], [409, 'Add its price first', false, 1]);
+    const pc = subs.processCompletion(subs.readSubscriptions(), todoStore.readTasks(), sched('t1', 'x'), NOW, TODAY);
+    check('completion: blank-price switch task does not flip onCard', [pc.changed, pc.subs[0].onCard], [false, false]);
+    res = subs.editSubscription('np', { price: 5, onCard: true }, complete);
+    check('patch onCard with a price in the same edit works', [res.status, res.body.row.onCard], [200, true]);
   } finally {
     files.forEach((f, i) => { if (backup[i] === null) { try { fs.unlinkSync(f); } catch (e) {} } else fs.writeFileSync(f, backup[i]); });
   }
