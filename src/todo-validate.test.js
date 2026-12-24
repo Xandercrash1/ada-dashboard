@@ -6,6 +6,20 @@ const { normalizeTask } = require('./todo-validate');
 const sched = (o) => normalizeTask({ type: 'scheduled', name: 'n', project: 'P', priority: 'Medium', dueDate: '2026-12-08', ...o }, null);
 const recur = (o) => normalizeTask({ type: 'recurring', name: 'n', project: 'P', frequency: 'Daily', nextDue: '2026-12-08', ...o }, null);
 
+test('name is capped at 200 and notes at 20000 when newly set', () => {
+  assert.ok(sched({ name: 'x'.repeat(201) }).errors);
+  assert.strictEqual(sched({ name: 'x'.repeat(200) }).task.name.length, 200);
+  assert.ok(sched({ notes: 'x'.repeat(20001) }).errors);
+  assert.strictEqual(sched({ notes: 'x'.repeat(20000) }).task.notes.length, 20000);
+});
+
+test('an existing long name or notes stays editable when unchanged', () => {
+  const ex = { id: 'task-1', type: 'scheduled', name: 'x'.repeat(300), project: 'P', priority: 'Low', notes: 'y'.repeat(25000), dueDate: '2026-12-08' };
+  assert.ok(normalizeTask({ priority: 'High' }, ex).task);
+  assert.ok(normalizeTask({ name: ex.name, notes: ex.notes }, ex).task);
+  assert.ok(normalizeTask({ name: 'x'.repeat(301) }, ex).errors);
+});
+
 test('priority must be High, Medium or Low', () => {
   for (const p of ['High', 'Medium', 'Low']) assert.strictEqual(sched({ priority: p }).task.priority, p);
   for (const p of ['urgent', 'high', 'Med']) assert.ok(sched({ priority: p }).errors, p);

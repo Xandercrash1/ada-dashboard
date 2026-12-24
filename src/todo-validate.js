@@ -35,6 +35,8 @@ function parseDevices(v) {
 }
 
 const VALID_PRIORITIES = ['High', 'Medium', 'Low'];
+const MAX_NAME = 200;
+const MAX_NOTES = 20000; // generous: Deploy tasks carry ~3,400 chars and automations append to notes
 
 // "3:30pm" / "12:05am" — the only form engine.timeToMinutes sorts by. Empty/null means untimed.
 function isValidDueTime(v) {
@@ -66,6 +68,7 @@ function normalizeTask(raw, existing) {
 
   const name = typeof pick('name', '') === 'string' ? pick('name', '').trim() : '';
   if (!name) errors.push('name is required and must be a non-empty string');
+  else if (name.length > MAX_NAME && isNewValue('name')) errors.push(`name must be at most ${MAX_NAME} characters`);
 
   const project = typeof pick('project', '') === 'string' ? pick('project', '').trim() : '';
   if (!project) errors.push('project is required and must be a non-empty string');
@@ -78,6 +81,7 @@ function normalizeTask(raw, existing) {
 
   const notesRaw = pick('notes', '');
   const notes = typeof notesRaw === 'string' ? notesRaw : '';
+  if (notes.length > MAX_NOTES && isNewValue('notes')) errors.push(`notes must be at most ${MAX_NOTES} characters`);
 
   // User tags (fb-1790204578669): usernames a task belongs to. Admin sees
   // every task; a pages user sees only tasks carrying their own tag. Format

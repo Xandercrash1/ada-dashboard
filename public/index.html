@@ -1062,7 +1062,7 @@
       <form id="add-todo-form" onsubmit="submitTodoTask(event)" class="space-y-3.5">
         <div>
           <label class="block text-xs font-semibold text-gray-300 mb-1">Task Name</label>
-          <input type="text" id="todo-name" required class="w-full bg-black/20 border border-white/5 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors" placeholder="e.g. Put Away A Basket Of Laundry" autocomplete="off">
+          <input type="text" id="todo-name" required maxlength="200"class="w-full bg-black/20 border border-white/5 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors" placeholder="e.g. Put Away A Basket Of Laundry" autocomplete="off">
         </div>
 
         <div class="grid grid-cols-2 gap-3">
@@ -1194,7 +1194,7 @@
             </button>
             <input type="file" id="todo-media-upload" class="hidden" accept="image/*, audio/*, application/pdf">
           </div>
-          <textarea id="todo-notes" rows="3" class="w-full bg-black/20 border border-white/5 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition-colors resize-none" placeholder="Optional details or context..." autocomplete="off"></textarea>
+          <textarea id="todo-notes" rows="3" maxlength="20000"class="w-full bg-black/20 border border-white/5 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition-colors resize-none" placeholder="Optional details or context..." autocomplete="off"></textarea>
         </div>
 
         <div id="todo-people-wrap">
