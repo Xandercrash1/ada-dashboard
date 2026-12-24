@@ -18,6 +18,13 @@ ada-home h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; font-weight: 700;
 ada-home .h-sub { margin: 4px 0 0; color: var(--h-muted); }
 ada-home .h-cols { display: grid; gap: 32px; }
 @media (min-width: 760px) { ada-home .h-cols { grid-template-columns: 1fr 1fr; align-items: start; } }
+@media (max-width: 759px) {
+  ada-home .h-cols { display: contents; }
+  ada-home section[aria-labelledby="h-today"] { order: 0; }
+  ada-home section[aria-labelledby="h-pages"] { order: 1; }
+  ada-home section[aria-labelledby="h-house"] { order: 2; }
+  ada-home section[aria-labelledby="h-admin"] { order: 3; }
+}
 ada-home section { display: grid; gap: 12px; min-width: 0; }
 ada-home h2 { margin: 0; font-size: .75rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--h-muted); }
 ada-home .h-sum { margin: 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -46,6 +53,7 @@ ada-home .h-notice { margin: 0; overflow-wrap: anywhere; }
 ada-home figure { margin: 0; display: grid; gap: 6px; }
 ada-home .h-photo { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 ada-home .h-photo img { display: block; width: auto; height: auto; max-width: 100%; max-height: 70vh; border-radius: 10px; }
+@media (max-width: 759px) { ada-home .h-photo img { max-height: 45vh; } }
 ada-home .h-photo span { display: block; padding: 16px 0; text-align: left; font-weight: 600; color: var(--h-link); }
 ada-home figcaption { font-size: .875rem; color: var(--h-muted); }
 ada-home dialog { width: min(24rem, calc(100vw - 32px)); box-sizing: border-box; padding: 20px; border: 1px solid var(--h-line); border-radius: 12px; background: var(--card); color: var(--text); }
