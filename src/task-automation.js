@@ -105,7 +105,7 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
     } catch (e) {
       const attempts = job.attempts + 1, msg = String(e && e.message || e).slice(0, 300);
       if (attempts >= MAX_ATTEMPTS) return dead({ ...job, attempts }, msg);
-      write('automation-queue.json', q().map((j) => (j.id === job.id ? { ...j, attempts, lastError: msg, nextAt: new Date(Date.parse(now()) + BACKOFF_MS[attempts - 1]).toISOString() } : j)));
+      write('automation-queue.json', q().map((j) => (j.id === job.id ? { ...j, attempts, confirmed: true, lastError: msg, nextAt: new Date(Date.parse(now()) + BACKOFF_MS[attempts - 1]).toISOString() } : j)));
       log({ key: job.key, rule: job.rule, taskId: job.task.id, result: 'retry', attempts, error: msg });
       return false;
     }

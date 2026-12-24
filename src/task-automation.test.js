@@ -215,3 +215,19 @@ test('repeating task ticked early moves on from its due date, not from today (fb
     assert.strictEqual(r.body.lastCompleted, '2026-11-24');
   }
 });
+
+test('a pending retry survives the repeating task being ticked again (fb-1798097687912)', () => {
+  reset(); const { store, auto, rd, advance } = setup();
+  let fail = true; const ran = [];
+  A.register('flaky', { onComplete: (task) => { if (fail) throw new Error('boom'); ran.push(task.id); } });
+  store.writeTasks([{ id: 'r', type: 'recurring', name: 'Feed cats', frequency: 'Daily', nextDue: '2026-11-24' }]);
+  advance(11 * 3600e3 + 50 * 60e3);   // 23:50 Eastern on 11-24
+  auto.completeLocked(store.readTasks(), store.readTasks()[0]);
+  assert.strictEqual(rd('automation-queue.json')[0].attempts, 1);
+  advance(20 * 60e3);   // past midnight: ticked again on 11-25
+  auto.completeLocked(store.readTasks(), store.readTasks()[0]);
+  fail = false; advance(70e3); auto.drain();
+  const log = rd('automation-log.json');
+  assert.ok(!log.some((l) => l.result === 'dropped'), JSON.stringify(log));
+  assert.ok(log.some((l) => l.key.endsWith(':2026-11-24') && l.result === 'done'), JSON.stringify(log));
+});
