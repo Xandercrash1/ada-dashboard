@@ -5460,7 +5460,7 @@ app.post('/api/bridge/reply', (req, res) => {
 });
 
 // Staging listens on loopback only (2026-11-09); live keeps 0.0.0.0 behind Caddy and UFW.
-app.listen(PORT, String(PORT) === '3000' ? '0.0.0.0' : '127.0.0.1', () => {
+app.listen(PORT, '127.0.0.1', () => {
   console.log(`================================================`);
   console.log(` Ada Operations Hub live on port ${PORT}`);
   console.log(` Local: http://localhost:${PORT}`);
