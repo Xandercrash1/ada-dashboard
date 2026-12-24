@@ -109,7 +109,7 @@ test('a refused build says so after the approval, and plain Approve never starts
   const calls = [];
   const { home, acts } = await drawAs({ username: 'alex', role: 'admin' }, calls, { buildOk: false });
   await acts.children[0].onclick();
-  assert.match(home.r.pbuild.textContent, /didn.t start: The loop is paused/);
+  assert.match(home.r.pbuild.textContent, /not built now. The loop is paused/);
   const calls2 = [];
   const r2 = await drawAs({ username: 'alex', role: 'admin' }, calls2);
   await r2.acts.children[1].onclick();

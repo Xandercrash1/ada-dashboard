@@ -75,6 +75,19 @@ function canBuild(t) {
   return t.type === 'bug' || t.stage === 'approved' || t.stage === 'failed';
 }
 
+// Why Build now can't take a ticket, in words Alex can act on (Alex, 2026-12-24: no promise the nightly builder will take it).
+function whyNotBuildable(t) {
+  if (t.source === 'loop-project') return 'This one changes the loop itself, which the builder can\'t edit, so it goes to the VPS PM.';
+  const key = String(t.dedupeKey || '');
+  if (key.startsWith('health:') || key.startsWith('automation-dead:')) return 'This is a server or automation check, so it goes to the VPS PM.';
+  if (t.needsAlex) return 'It\'s waiting on your answer first (the decision card).';
+  if (t.sessionId) return 'An agent is already working on it.';
+  if ((t.buildAttempts || 0) >= 2) return 'It has used both build tries, so it goes to the VPS PM.';
+  if (t.stage === 'pm') return 'It\'s with the VPS PM.';
+  if (['building', 'ready', 'deploying', 'deployed'].includes(t.stage)) return `It's already ${t.stage}.`;
+  return `The builder can't take this ticket (stage: ${t.stage || 'none'}).`;
+}
+
 // Build now: returns null when the build runner was started, or why it wasn't. Starts exactly one command,
 // `python3 ~/ops/loop/nightly-loop.py --build-one <id>`, fully detached like the deploy runner.
 function startBuildOne(ticketId) {
@@ -171,7 +184,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
         const tk = items.find((i) => i.id === req.params.id);
         if (!tk) return { error: 'Ticket not found', code: 404 };
         if (!awaitsYes(tk) || isClosed(tk)) return { error: `This ticket isn't waiting for a yes (stage: ${tk.stage || 'none'}).`, code: 409 };
-        if (action === 'approve') { tk.stage = 'approved'; delete tk.laterUntil; tk.notes = noteOn(tk, `[loop] ${at}: Alex approved it; the nightly builder takes it when it's among the oldest.`); }
+        if (action === 'approve') { tk.stage = 'approved'; delete tk.laterUntil; tk.notes = noteOn(tk, `[loop] ${at}: Alex approved it; ${tk.source === 'loop-project' ? 'it changes the loop itself, which the builder can\'t edit, so the VPS PM builds it.' : tk.source === 'loop-big' ? 'the large builder plans it in steps (Build now, or the 11pm run).' : 'the nightly builder takes it when it\'s among the oldest.'}`); }
         else if (action === 'decline') { tickets.applyUpdate(tk, { status: 'wont-do', stage: 'declined', processedBy: 'alex' }); tk.notes = noteOn(tk, `[loop] ${at}: Alex declined it; it won't be proposed again.`); }
         else if (action === 'later') { tk.laterUntil = new Date(Date.now() + 7 * 864e5).toISOString(); tk.notes = noteOn(tk, `[loop] ${at}: Alex said later; back on the card in a week.`); }
         else return { error: 'action must be approve, decline or later', code: 400 };
@@ -251,7 +264,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
     const ticketId = String((req.body || {}).ticketId || '');
     const tk = tickets.read().find((t) => t.id === ticketId);
     if (!tk || isClosed(tk)) return res.status(404).json({ error: 'No open ticket with that id.' });
-    if (!canBuild(tk)) return res.status(409).json({ error: `The builder can't take this ticket (stage: ${tk.stage || 'none'}).` });
+    if (!canBuild(tk)) return res.status(409).json({ error: whyNotBuildable(tk) });
     const running = buildRunning(cur), queued = readQueue();
     if (running && cur.ticket === tk.id) return res.status(409).json({ error: 'This ticket is being built right now.' });
     if (running || queued.length) {
