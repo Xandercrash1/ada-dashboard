@@ -48,6 +48,6 @@ test('ALLOWED_ORIGINS env replaces the defaults; defaults cover live, staging an
 });
 test('server.js mounts the guard after body parsing and before auth', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, 'server.js'), 'utf8');
-  const i = src.indexOf("express.json({ limit: '50mb' })"), g = src.indexOf("require('./origin-guard').create()"), a = src.indexOf('mountAuth(app');
+  const i = src.indexOf("require('./body-limit').create()"), g = src.indexOf("require('./origin-guard').create()"), a = src.indexOf('mountAuth(app');
   assert.ok(i > 0 && g > i && a > g);
 });

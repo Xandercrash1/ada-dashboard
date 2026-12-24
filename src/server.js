@@ -42,7 +42,7 @@ app.set('case sensitive routing', true);
 // Anything else gets no Access-Control-Allow-Origin header.
 const CORS_ALLOWED_ORIGINS = ['https://303dashboard.duckdns.org'];
 app.use(cors({ origin: (origin, cb) => cb(null, !!origin && CORS_ALLOWED_ORIGINS.includes(origin)) }));
-app.use(express.json({ limit: '50mb' }));              // must precede mountAuth: /api/login reads req.body
+app.use(require('./body-limit').create());  // 1 MB JSON, 50 MB only on upload routes (body-limit.js)            // must precede mountAuth: /api/login reads req.body
 app.use(require('./security-headers').create());   // CSP object-src/base-uri (fb-1798092923111)
 app.use(require('./origin-guard').create());   // refuse cross-site state-changing requests (fb-1798092923207); env ALLOWED_ORIGINS overrides the list
 const errorReport = require('./error-report').create({ dataDir: path.join(__dirname, '../data') });
