@@ -21,7 +21,7 @@ test.after(() => { process.env.HOME = REAL_HOME; });
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
 // Build a harness. live=true loads a copy of loop.js from <home>/dashboard/src (isLive() true); otherwise the repo's own.
-function harness({ live = false, buildEnabled = false, startBuild, kickQueue } = {}) {
+function harness({ live = false, buildEnabled = false, startBuild, kickQueue, tokenGate = false } = {}) {
   const home = tmp('loop-home-');
   const ops = path.join(home, 'ops', 'loop');
   fs.mkdirSync(path.join(ops, 'logs'), { recursive: true });
@@ -51,7 +51,7 @@ function harness({ live = false, buildEnabled = false, startBuild, kickQueue } =
   let syncs = 0;
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => { req.isAdmin = req.get('x-admin') === '1'; req.isAlex = req.isAdmin && req.get('x-alex') === '1'; next(); });
-  const loop = loopMod.create({ app, tickets, store, upsertAutoTask: A.upsertAutoTask, engine, automation, isAdminReq: (req) => req.isAdmin, isAlexReq: (req) => req.isAlex, sync: () => { syncs++; }, ...(startBuild ? { startBuild } : {}), ...(kickQueue ? { kickQueue } : {}) });
+  const loop = loopMod.create({ app, tickets, store, upsertAutoTask: A.upsertAutoTask, engine, automation, isAdminReq: (req) => req.isAdmin, isAlexReq: (req) => req.isAlex, ...(tokenGate ? { isAlexWriteReq: (req) => req.isAdmin && req.get('x-token') === '1' } : {}), sync: () => { syncs++; }, ...(startBuild ? { startBuild } : {}), ...(kickQueue ? { kickQueue } : {}) });
   const readOr = (f) => { try { return fs.readFileSync(path.join(home, f), 'utf8'); } catch (e) { return ''; } };
   return { home, ops, loopMod, loop, store, automation, tickets, app, rd, syncCount: () => syncs, ran: () => readOr('ran.txt'), ranBuild: () => readOr('ran-build.txt') };
 }
@@ -410,6 +410,25 @@ test('needsAlex tickets stay off the Proposals card', () => {
 // --- Build now (fb-1798008842062) --------------------------------------------------------------------------------------
 const ALEX = { 'x-alex': '1' };
 const stubStarter = () => { const calls = []; const fn = (id) => { calls.push(id); return null; }; fn.calls = calls; return fn; };
+
+test('write routes need the local token: bare loopback (admin, no token) gets 403 and changes nothing; reads stay open; with the token it works', async () => {
+  const start = stubStarter();
+  const h = harness({ live: true, buildEnabled: true, startBuild: start, tokenGate: true });
+  const tk = mk(h, { stage: 'approved' });
+  for (const [m, u, b] of [['POST', '/api/loop/build-now', { ticketId: tk.id }], ['POST', '/api/loop/build-now/cancel', { ticketId: tk.id }],
+    ['POST', '/api/loop/ready', { ticketId: tk.id, summary: 'forged' }], ['POST', '/api/loop/pause', { paused: true }],
+    ['POST', `/api/feedback/${tk.id}/proposal`, { action: 'decline' }]]) {
+    const r = await call(h.app, m, u, b, true);
+    assert.strictEqual(r.status, 403, u);
+  }
+  assert.deepStrictEqual(start.calls, []);
+  assert.strictEqual(deployTasks(h).length, 0);
+  assert.strictEqual((await call(h.app, 'GET', '/api/loop/status', undefined, true)).status, 200);
+  assert.strictEqual((await call(h.app, 'GET', '/api/loop/build-now', undefined, true)).status, 200);
+  const r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, { 'x-token': '1' });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(start.calls, [tk.id]);
+});
 
 test('build-now: POST is Alex-only (403 for a non-admin and for another admin), nothing started', async () => {
   const start = stubStarter();

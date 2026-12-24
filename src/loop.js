@@ -145,8 +145,15 @@ function kickQueueRunner() {
   spawn('sh', ['-c', 'setsid python3 "$1" --build-queue >> "$2" 2>&1 < /dev/null &', 'sh', path.join(OPS, 'nightly-loop.py'), log], { detached: true, stdio: 'ignore' }).unref();
 }
 
-function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdminReq, isAlexReq = () => false, sync, startBuild = startBuildOne, kickQueue = kickQueueRunner }) {
+function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdminReq, isAlexReq = () => false, isAlexWriteReq = null, sync, startBuild = startBuildOne, kickQueue = kickQueueRunner }) {
   const adminOnly = (req, res) => { if (isAdminReq(req)) return false; res.status(403).json({ error: 'Admins only.' }); return true; };
+  // State-changing routes: when the server supplies isAlexWriteReq, bare loopback (no X-Ada-Local token) is refused.
+  const writeOnly = (req, res) => {
+    if (adminOnly(req, res)) return true;
+    if (isAlexWriteReq && !isAlexWriteReq(req)) { res.status(403).json({ error: 'Needs Alex or the local token.' }); return true; }
+    return false;
+  };
+  const alexWrite = isAlexWriteReq || isAlexReq;
   const statusFile = path.join(OPS, 'status.json');
   const pausedFile = path.join(OPS, 'PAUSED');
 
@@ -175,7 +182,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
   });
 
   app.post('/api/feedback/:id/proposal', (req, res) => {
-    if (adminOnly(req, res)) return;
+    if (writeOnly(req, res)) return;
     const action = (req.body || {}).action;
     const at = new Date().toISOString();
     let r;
@@ -198,7 +205,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
   });
 
   app.post('/api/loop/ready', (req, res) => {
-    if (adminOnly(req, res)) return;
+    if (writeOnly(req, res)) return;
     const { ticketId, summary } = req.body || {};
     const tk = tickets.read().find((t) => t.id === ticketId);
     if (!tk || isClosed(tk)) return res.status(404).json({ error: 'No open ticket with that id.' });
@@ -226,7 +233,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
   });
 
   app.post('/api/loop/pause', (req, res) => {
-    if (adminOnly(req, res)) return;
+    if (writeOnly(req, res)) return;
     if (!isLive()) return res.status(409).json({ error: 'Only the live dashboard controls the loop.' });
     try {
       if ((req.body || {}).paused) fs.writeFileSync(pausedFile, `paused by Alex ${new Date().toISOString()}\n`);
@@ -257,7 +264,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
     res.json({ paused: fs.existsSync(pausedFile), running, status: b, queue });
   });
   app.post('/api/loop/build-now', (req, res) => {
-    if (!isAlexReq(req)) return res.status(403).json({ error: 'Only Alex can start a build.' });
+    if (!alexWrite(req)) return res.status(403).json({ error: 'Only Alex can start a build.' });
     if (!isLive()) return res.status(409).json({ error: 'Only the live dashboard starts builds.' });
     if (fs.existsSync(pausedFile)) return res.status(409).json({ error: 'The loop is paused; unpause it first.' });
     const cur = readBuild();
@@ -293,7 +300,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
 
   // Cancel a queued build: takes it off the queue (a build already running is not cancelled here).
   app.post('/api/loop/build-now/cancel', (req, res) => {
-    if (!isAlexReq(req)) return res.status(403).json({ error: 'Only Alex can cancel a build.' });
+    if (!alexWrite(req)) return res.status(403).json({ error: 'Only Alex can cancel a build.' });
     let removed;
     try { removed = queueRemove(String((req.body || {}).ticketId || '')); } catch (e) { return res.status(500).json({ error: e.message }); }
     if (!removed) return res.status(404).json({ error: 'That ticket is not in the build queue.' });

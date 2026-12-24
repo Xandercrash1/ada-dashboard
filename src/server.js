@@ -4616,7 +4616,7 @@ function syncTicketTasks() { try { return ticketTasks.sync(); } catch (e) { cons
 // Alex's own admin account only (Alex, 2026-12-23): admin role AND username alex; no user = the loopback "system" admin, as for the overdue card.
 const isAlexAdminReq = (req) => isAdminReq(req) && !!req.user && (req.user.loopback === true || req.user.username === 'alex');
 // Build now (fb-1798008842062) is Alex-only too: isAlexReq gates POST /api/loop/build-now.
-const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, isAlexReq: isAlexAdminReq, sync: syncTicketTasks });
+const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, isAlexReq: isAlexAdminReq, isAlexWriteReq: (req) => isAdminReq(req) && !!req.user && (req.user.localToken === true || req.user.username === 'alex'), sync: syncTicketTasks });
 // Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
 require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq, sync: syncTicketTasks }).mount(app);
 // "Talk it over" on that card (fb-1798005618388): Sonnet through the Claude CLI with NO tools, MCP, settings or
