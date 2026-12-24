@@ -14,6 +14,15 @@ class ScratchpadWidget extends HTMLElement {
     this.fetchText();
   }
 
+  disconnectedCallback() {
+    // Flush a pending debounced save so removal doesn't lose the last edit.
+    if (this.typingTimer) {
+      clearTimeout(this.typingTimer);
+      this.typingTimer = null;
+      this.saveText();
+    }
+  }
+
   static get observedAttributes() { return ['theme', 'accent']; }
   attributeChangedCallback() { this.render(); }
 
@@ -44,11 +53,16 @@ class ScratchpadWidget extends HTMLElement {
     if (statusIcon) statusIcon.className = 'fa-solid fa-spinner fa-spin text-gray-500';
 
     try {
-      await fetch('/api/scratchpad', {
+      const res = await fetch('/api/scratchpad', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: this.text })
       });
+      if (!res || !res.ok) {
+        // Not saved: show the error; the next input schedules another save.
+        if (statusIcon) statusIcon.className = 'fa-solid fa-circle-exclamation text-rose-500';
+        return;
+      }
       if (statusIcon) statusIcon.className = 'fa-solid fa-cloud-arrow-up text-emerald-500';
       setTimeout(() => { if (statusIcon) statusIcon.className = 'fa-solid fa-cloud text-gray-600'; }, 2000);
     } catch (e) {
@@ -63,7 +77,7 @@ class ScratchpadWidget extends HTMLElement {
     if (statusIcon) statusIcon.className = 'fa-solid fa-pen text-amber-500';
 
     this.adjustHeight();
-    this.typingTimer = setTimeout(() => this.saveText(), 1000);
+    this.typingTimer = setTimeout(() => { this.typingTimer = null; this.saveText(); }, 1000);
     // Markdown renders only after typing goes quiet, so the swap never
     // fights the keystroke flow (fb-1787944441070; tightened 5s→2s per Alex).
     
@@ -126,6 +140,11 @@ class ScratchpadWidget extends HTMLElement {
   }
 
   render() {
+    // Re-rendering (theme/accent change) must not lose the note.
+    const old = this.querySelector('textarea');
+    if (old) this.text = old.value;
+    const wasPreviewing = this.previewing;
+    this.previewing = false;
     const theme = cls(this.getAttribute('theme'), 'glass');
     const accent = cls(this.getAttribute('accent'), 'amber');
 
@@ -151,9 +170,11 @@ class ScratchpadWidget extends HTMLElement {
     `;
 
     const textarea = this.querySelector('textarea');
+    textarea.value = this.text;
     textarea.addEventListener('input', () => this.handleInput());
     textarea.addEventListener('blur', () => this.showPreview());
     this.querySelector('[data-md-preview]').addEventListener('click', () => this.showEditor());
+    if (wasPreviewing) this.showPreview();
   }
 }
 
