@@ -874,7 +874,7 @@
     if (a === 'gs-close') { S.gs = null; return render(); }
     if (a === 'gs-save') return saveGoal();
     if (a === 'gs-del') { if (!confirm('Remove this goal?')) return; api('/api/nutrition/goals/' + S.gs.id, { method: 'DELETE' }).then(() => { S.gs = null; return refreshView(); }).catch((e) => { S.err = e.message; S.gs = null; render(); }); return; }
-    if (a === 'wo-new') return openWorkout({});
+    if (a === 'wo-new') { rollDay(true); return openWorkout({}); }
     if (a === 'wo-edit') { api('/api/nutrition/workouts?from=2000-01-01&to=2100-01-01').then((all) => { const w = all.find((x) => x.id === t.dataset.id); if (w) openWorkout({ workout: w }); }).catch((e) => { S.err = e.message; render(); }); return; }
     if (a === 'wo-plan') return doneAsPlanned(t.dataset.date, t.dataset.i);
     if (a === 'ws-close') { S.ws = null; return render(); }
@@ -900,8 +900,8 @@
     if (a === 'dismiss') { S.err = ''; S.msg = ''; return render(); }
     if (a === 'household-log') { const on = !!t.checked; api('/api/nutrition/settings', { method: 'PUT', body: { householdLog: on } }).then((st) => { if (S.view) S.view.settings = st; S.err = ''; S.msg = on ? 'The household can now log shared meals to your food log.' : 'Shared meal logging is off.'; render(); }).catch((e) => { S.err = e.message; render(); }); return; }
     if (a === 'day') { const n = Number(t.dataset.n); S.date = n === 0 ? localToday() : shiftDate(S.date, n); return loadDay(); }
-    if (a === 'add') return openSheet({ meal: t.dataset.meal });
-    if (a === 'copy-day') return copyFromDayBefore(t.dataset.meal);
+    if (a === 'add') { rollDay(true); return openSheet({ meal: t.dataset.meal }); }
+    if (a === 'copy-day') { rollDay(false); return copyFromDayBefore(t.dataset.meal); }
     if (a === 'edit') { const e = S.day.entries.find((x) => x.id === t.dataset.id); if (e) openSheet({ entry: e }); return; }
     if (a === 'sheet-close') { S.sheet = null; return render(); }
     if (a === 'search') return doSearch();
@@ -954,15 +954,30 @@
     }
   }
 
+  // A page left open overnight: if Alex was looking at "today" and the date has changed, move to the new today.
+  // A past day picked on purpose stays put, and an open add/edit sheet is left alone (we try again next time).
+  function rollDay(reload) {
+    const now = localToday();
+    if (!S.seenToday) S.seenToday = now;
+    if (now === S.seenToday || S.sheet || S.ws || S.gs) return;
+    const wasToday = S.date === S.seenToday;
+    S.seenToday = now;
+    if (!wasToday) return;
+    S.date = now; S.nutOpen = null;
+    if (reload) loadDay();
+  }
+
   let wired = false;
   function show() {
     const el = root(); if (!el) return;
     if (!wired) {
       wired = true;
+      if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (!document.hidden) rollDay(true); });
       el.addEventListener('click', onClick); el.addEventListener('input', onInput); el.addEventListener('change', onInput);
       el.addEventListener('keydown', onKey); el.addEventListener('submit', onSubmit);
     }
     S.date = S.date || localToday();
+    rollDay(false);
     render();
     loadAll().then(() => { if (S.tab === 'history') loadHistory(); if (S.tab === 'coach') loadCoach(); });
   }
