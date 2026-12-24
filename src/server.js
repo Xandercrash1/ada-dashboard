@@ -1590,8 +1590,10 @@ async function pullContactMessages() {
 setInterval(pullContactMessages, 10 * 60 * 1000);   // ~144 lists/day at most; "Check now" pulls on demand
 setTimeout(pullContactMessages, 15000);
 const canSeeMessage = (req, msg) => isAdminReq(req) ? isAdminUserName(msg.owner) || req.query.all === '1' : msg.owner === req.user.username;
+const messagesRefreshLimiter = require('./refresh-limit').createRefreshLimiter();
 app.get('/api/messages', async (req, res) => {
-  if (req.query.refresh === '1') await pullContactMessages();
+  // refresh=1 costs Cloudflare KV list operations (1,000 a day, shared with staging): rate-limited server-wide.
+  await require('./refresh-limit').maybeRefresh({ query: req.query, isAdmin: isAdminReq(req), limiter: messagesRefreshLimiter, pull: pullContactMessages });
   res.json(readJsonSafe(MESSAGES_FILE, []).filter(m => canSeeMessage(req, m)).reverse());
 });
 app.patch('/api/messages/:id', (req, res) => {
