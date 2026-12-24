@@ -1800,7 +1800,10 @@
       document.getElementById('trash-clear-yes').disabled = true;
       trashError('');
       try {
-        await trashPost('clear', { names: trashNames });
+        const res = await trashPost('clear', { names: trashNames });
+        if (res.failed && res.failed.length) {
+          trashError(`Couldn’t move ${res.failed.length} item${res.failed.length === 1 ? '' : 's'}: ${res.failed.map((f) => `${f.name} (${f.error})`).join(', ')}. ${res.moved.length} moved.`);
+        }
       } catch (e) {
         trashError(e.message);
       }

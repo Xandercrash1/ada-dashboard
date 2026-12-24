@@ -42,6 +42,33 @@ test('an unreadable item is listed with no size, and a folder skips its unreadab
   assert.strictEqual(items.get('folder').isDir, true);
 });
 
+function breakRename(t, names) {
+  const real = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (names.includes(path.basename(String(from)))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return real(from, to);
+  });
+}
+
+test('clear keeps going past a failed rename and reports it', (t) => {
+  const { trash, pendingDir } = setup(t);
+  breakRename(t, ['bad.txt']);
+  const res = trash.clear(['bad.txt', 'good.txt', 'folder']);
+  assert.deepStrictEqual(res.moved.sort(), ['folder', 'good.txt']);
+  assert.deepStrictEqual(res.failed, [{ name: 'bad.txt', error: 'EACCES' }]);
+  assert.ok(fs.existsSync(path.join(pendingDir, 'bad.txt')));
+  assert.deepStrictEqual(trash.list().held[0].items.map((i) => i.name), ['folder', 'good.txt']);
+});
+
+test('clear leaves no empty batch folder when every rename fails', (t) => {
+  const { trash } = setup(t);
+  breakRename(t, ['bad.txt', 'good.txt']);
+  const res = trash.clear(['bad.txt', 'good.txt']);
+  assert.deepStrictEqual(res.moved, []);
+  assert.strictEqual(res.failed.length, 2);
+  assert.deepStrictEqual(trash.list().held, []);
+});
+
 test('clear and restore still work with an unreadable item in the list', (t) => {
   const { trash, pendingDir } = setup(t);
   breakLstat(t);

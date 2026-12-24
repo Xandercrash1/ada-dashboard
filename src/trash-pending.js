@@ -114,13 +114,28 @@ function create({ pendingDir, heldDir } = defaultDirs()) {
     }
     const manifest = path.join(pendingDir, MANIFEST);
     if (fs.existsSync(manifest)) fs.copyFileSync(manifest, path.join(dest, MANIFEST));
-    for (const n of moving) fs.renameSync(path.join(pendingDir, n), path.join(dest, n));
+    // One failed rename must not strand the rest, so keep going and report what didn't move.
+    const moved = [];
+    const failed = [];
+    for (const n of moving) {
+      try {
+        fs.renameSync(path.join(pendingDir, n), path.join(dest, n));
+        moved.push(n);
+      } catch (e) {
+        failed.push({ name: n, error: (e && e.code) || (e && e.message) || 'Unknown error' });
+      }
+    }
+    if (!moved.length) {
+      // Nothing moved, so don't leave an empty batch behind.
+      fs.rmSync(dest, { recursive: true, force: true });
+      return { batch: null, moved, failed };
+    }
     // An empty Trash Pending claims items are waiting, so the folder goes once nothing is left in it.
     if (!listItems(pendingDir).length) {
       fs.rmSync(manifest, { force: true });
       fs.rmdirSync(pendingDir);
     }
-    return { batch, moved: moving };
+    return { batch, moved, failed };
   }
 
   // Names are matched against the batch's own listing, so a request can't reach outside it.
