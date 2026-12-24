@@ -66,6 +66,32 @@ test('very large output is truncated', async () => {
   assert.strictEqual(r.stdout, `${'a'.repeat(MAX_OUTPUT_CHARS)}\n[output truncated]`);
 });
 
+test('a second run of the same id is refused while one is running, then allowed', async () => {
+  const slow = { id: 'dup-slow', command: 'sleep 1' };
+  const first = run(slow);
+  const [second] = await run(slow);
+  assert.deepStrictEqual([second.success, second.alreadyRunning, second.error], [false, true, 'Already running']);
+  const [r1] = await first;
+  assert.strictEqual(r1.success, true);
+  const [again] = await run({ id: 'dup-slow', command: 'echo hi' });
+  assert.strictEqual(again.success, true);
+});
+
+test('a timeout frees the id', async () => {
+  const [t] = await run({ id: 'dup-timeout', command: 'sleep 5', timeoutMs: 300 });
+  assert.strictEqual(t.timedOut, true);
+  const [ok] = await run({ id: 'dup-timeout', command: 'echo ok' });
+  assert.strictEqual(ok.success, true);
+});
+
+test('allowParallel opts out of the check', async () => {
+  const s = { id: 'dup-par', command: 'sleep 1', allowParallel: true };
+  const first = run(s);
+  const [second] = await run(s);
+  assert.strictEqual(second.alreadyRunning, undefined);
+  await first;
+});
+
 // server.js starts a listener, so its wiring is checked in the source.
 test('server.js wiring: /api/scripts/run uses runScript', () => {
   const src = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');

@@ -959,7 +959,7 @@ app.post('/api/scripts/run', requireUnlock, (req, res) => {
   if (!selected) return res.status(404).json({ error: `Unknown script ID "${id}"`, available: scriptList.map(s => s.id) });
 
   // Time limit (the entry's timeoutMs, default 120s), output cap and single reply.
-  runScript(selected, customArgs, result => res.json(result));
+  runScript(selected, customArgs, result => res.status(result.alreadyRunning ? 409 : 200).json(result));
 });
 
 // --- 4. INTERACTIVE SERVER TERMINAL CONSOLE API ---

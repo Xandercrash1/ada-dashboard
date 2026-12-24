@@ -6,6 +6,9 @@ const { spawn } = require('child_process');
 const DEFAULT_TIMEOUT_MS = 120000;
 const MAX_OUTPUT_CHARS = 1024 * 1024;   // per stream
 
+// Ids of scripts currently running; a second run of the same id is refused unless allowParallel.
+const running = new Set();
+
 // Keeps the first MAX_OUTPUT_CHARS of a stream and drains the rest.
 function collect(stream) {
   let text = '';
@@ -22,6 +25,11 @@ function collect(stream) {
 // Calls reply(result) exactly once. A `command` entry runs in a shell; otherwise `cmd file ...args`.
 // The script gets its own process group, so a timeout also kills whatever it started.
 function runScript(script, customArgs, reply) {
+  const trackId = script.id !== undefined && script.id !== null && !script.allowParallel ? script.id : null;
+  if (trackId !== null) {
+    if (running.has(trackId)) return reply({ success: false, alreadyRunning: true, error: 'Already running', stdout: '', stderr: 'Already running' });
+    running.add(trackId);
+  }
   const startTime = Date.now();
   const command = script.command;
   const timeoutMs = Number.isFinite(script.timeoutMs) && script.timeoutMs > 0
@@ -32,6 +40,7 @@ function runScript(script, customArgs, reply) {
   const send = result => {
     if (replied) return;
     replied = true;
+    if (trackId !== null) running.delete(trackId);
     clearTimeout(timer);
     reply({ ...result, durationMs: Date.now() - startTime });
   };
