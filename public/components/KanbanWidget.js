@@ -1,3 +1,4 @@
+import { cls } from './esc.js';
 class KanbanWidget extends HTMLElement {
   constructor() {
     super();
@@ -129,7 +130,7 @@ class KanbanWidget extends HTMLElement {
       return;
     }
 
-    const accent = this.getAttribute('accent') || 'indigo';
+    const accent = cls(this.getAttribute('accent'), 'indigo');
 
     let html = `<div class="flex h-full gap-4 overflow-x-auto pb-2 custom-scrollbar">`;
     
@@ -175,8 +176,8 @@ class KanbanWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'glass';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'glass');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
 
     const bgClass = theme === 'transparent' ? 'bg-transparent' : 
                    theme === 'solid' ? 'bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border' :

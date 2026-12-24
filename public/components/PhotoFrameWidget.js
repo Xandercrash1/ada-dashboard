@@ -1,3 +1,4 @@
+import { esc } from './esc.js';
 class PhotoFrameWidget extends HTMLElement {
   // Config fields the Widget Inspector renders (fb-1789015021586).
   static configSchema = [
@@ -30,7 +31,7 @@ class PhotoFrameWidget extends HTMLElement {
   async loadImages() {
     const library = this.getAttribute('library') || 'default';
     try {
-      const res = await fetch(`/api/media/files?library=${library}`);
+      const res = await fetch(`/api/media/files?library=${encodeURIComponent(library)}`);
       const files = await res.json();
       if (!files.error && files.length > 0) {
         this.images = files.map(f => f.path);
@@ -39,7 +40,7 @@ class PhotoFrameWidget extends HTMLElement {
         this.startRotation();
       } else {
         this.images = [];
-        this.innerHTML = `<div class="bg-dark-card rounded-xl p-4 flex items-center justify-center h-full border border-dark-border min-h-[12rem] text-gray-500 text-xs text-center"><i class="fa-solid fa-image mr-2"></i> No photos in ${library}</div>`;
+        this.innerHTML = `<div class="bg-dark-card rounded-xl p-4 flex items-center justify-center h-full border border-dark-border min-h-[12rem] text-gray-500 text-xs text-center"><i class="fa-solid fa-image mr-2"></i> No photos in ${esc(library)}</div>`;
       }
     } catch (err) {
       console.error('PhotoFrame failed to load', err);
@@ -81,7 +82,7 @@ class PhotoFrameWidget extends HTMLElement {
         <img src="${this.images[this.currentIndex]}" class="w-full h-auto object-cover transition-opacity duration-300" style="opacity: 1;" loading="lazy">
         <div class="absolute inset-0 shadow-[inset_0_0_20px_rgba(0,0,0,0.5)] pointer-events-none"></div>
         <div class="absolute top-2 right-2 bg-black/50 backdrop-blur-md rounded px-2 py-1 text-[9px] text-gray-300 opacity-0 group-hover:opacity-100 transition-opacity">
-          <i class="fa-solid fa-folder-open mr-1 text-indigo-400"></i> ${this.getAttribute('library') || 'default'}
+          <i class="fa-solid fa-folder-open mr-1 text-indigo-400"></i> ${esc(this.getAttribute('library') || 'default')}
         </div>
       </div>
     `;

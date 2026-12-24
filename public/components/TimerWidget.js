@@ -1,3 +1,4 @@
+import { esc, cls } from './esc.js';
 class TimerWidget extends HTMLElement {
   // Config fields the Widget Inspector renders (fb-1789015021586).
   static configSchema = [
@@ -65,8 +66,8 @@ class TimerWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'transparent';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'transparent');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = '';
     if (theme === 'glass') bgClass = 'bg-dark-bg/60 backdrop-blur-xl border border-dark-border shadow-sm';
     else if (theme === 'solid') bgClass = 'bg-dark-card border border-dark-border';
@@ -75,11 +76,11 @@ class TimerWidget extends HTMLElement {
     else bgClass = '';
 
     const title = this.hasAttribute('title') ? this.getAttribute('title') : 'Timer';
-    // const accent = this.getAttribute('accent') || 'amber';
+    // const accent = cls(this.getAttribute('accent'), 'amber');
     
     this.innerHTML = `
       <div class="${bgClass} rounded-xl p-4 flex flex-col justify-between h-full">
-        ${title ? `<div class="flex items-center gap-2 text-${accent}-400 mb-2"><i class="fa-solid fa-clock-rotate-left"></i><span class="text-xs font-semibold uppercase tracking-wider">${title}</span></div>` : ''}
+        ${title ? `<div class="flex items-center gap-2 text-${accent}-400 mb-2"><i class="fa-solid fa-clock-rotate-left"></i><span class="text-xs font-semibold uppercase tracking-wider">${esc(title)}</span></div>` : ''}
         <div class="time-display text-4xl font-bold text-white font-mono tracking-wider text-center my-3">--:--</div>
         <div class="flex justify-center gap-3">
             <button class="play-btn w-10 h-10 rounded-full bg-${accent}-500 hover:bg-${accent}-600 text-white flex items-center justify-center transition-colors">

@@ -1,3 +1,4 @@
+import { cls, cssVal } from './esc.js';
 class ClockWidget extends HTMLElement {
   // Config fields the Widget Inspector renders (fb-1789015021586).
   static configSchema = [
@@ -29,8 +30,8 @@ class ClockWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'transparent';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'transparent');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = '';
     let styleBg = '';
     // One text colour per theme and mode — two competing text-* classes on one
@@ -48,10 +49,10 @@ class ClockWidget extends HTMLElement {
     } else if (theme === 'transparent') {
         bgClass = '';
     } else {
-        styleBg = `background: ${theme};`;
+        styleBg = `background: ${cssVal(this.getAttribute('theme'), 'transparent')};`;
     }
 
-    const font = this.getAttribute('font') || "'Courier New', monospace";
+    const font = cssVal(this.getAttribute('font'), "'Courier New', monospace");
     this.innerHTML = `
       <div class="${bgClass} ${textClass} rounded-2xl p-4 flex flex-col items-center justify-center h-full transition-all duration-300" style="${styleBg}">
           <div class="time" style="font-family:${font};font-size:2.4rem;font-weight:700;letter-spacing:3px;"></div>

@@ -1,3 +1,4 @@
+import { esc, cls } from './esc.js';
 class GreetingWidget extends HTMLElement {
   // Config fields the Widget Inspector renders (fb-1789015021586).
   static configSchema = [
@@ -10,8 +11,8 @@ class GreetingWidget extends HTMLElement {
   attributeChangedCallback() { this.render(); }
   
   render() {
-    const theme = this.getAttribute('theme') || 'transparent';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'transparent');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = '';
     if (theme === 'glass') bgClass = 'bg-dark-bg/60 backdrop-blur-xl border border-dark-border shadow-sm';
     else if (theme === 'solid') bgClass = 'bg-dark-card border border-dark-border';
@@ -34,7 +35,7 @@ class GreetingWidget extends HTMLElement {
         </div>
         <div>
           <div class="text-gray-400 text-xs font-semibold uppercase tracking-wider">${greeting}</div>
-          <div class="text-xl font-bold text-white">${name}!</div>
+          <div class="text-xl font-bold text-white">${esc(name)}!</div>
         </div>
       </div>
     `;

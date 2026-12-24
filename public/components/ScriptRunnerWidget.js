@@ -1,3 +1,4 @@
+import { esc, cls } from './esc.js';
 class ScriptRunnerWidget extends HTMLElement {
   // Config fields the Widget Inspector renders (fb-1789015021586).
   static configSchema = [
@@ -63,8 +64,8 @@ class ScriptRunnerWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'transparent';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'transparent');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = '';
     if (theme === 'glass') bgClass = 'bg-dark-bg/60 backdrop-blur-xl border border-dark-border shadow-sm';
     else if (theme === 'solid') bgClass = 'bg-dark-card border border-dark-border';
@@ -73,15 +74,15 @@ class ScriptRunnerWidget extends HTMLElement {
     else bgClass = '';
 
     const label = this.getAttribute('label') || 'Run Script';
-    const icon = this.getAttribute('icon') || 'fa-terminal';
-    // const accent = this.getAttribute('accent') || 'indigo';
+    const icon = cls(this.getAttribute('icon'), 'fa-terminal');
+    // const accent = cls(this.getAttribute('accent'), 'indigo');
     const scriptId = this.getAttribute('script-id') || '';
 
     this.innerHTML = `
       <div class="${bgClass} rounded-xl p-4 flex flex-col justify-center items-center h-full gap-3 transition-colors">
-        <div class="text-gray-500 dark:text-gray-400 text-xs font-semibold uppercase tracking-wider">${scriptId || 'Pick a script in Settings'}</div>
+        <div class="text-gray-500 dark:text-gray-400 text-xs font-semibold uppercase tracking-wider">${esc(scriptId) || 'Pick a script in Settings'}</div>
         <button class="w-full py-3 px-4 rounded-lg bg-${accent}-500 hover:bg-${accent}-600 text-white font-bold flex items-center justify-center gap-2 transition-colors">
-            <i class="fa-solid ${icon}"></i> ${label}
+            <i class="fa-solid ${icon}"></i> ${esc(label)}
         </button>
         <div data-role="output" class="hidden w-full">
           <div class="flex justify-between items-center mb-1 text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold">

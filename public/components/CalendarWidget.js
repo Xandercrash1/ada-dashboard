@@ -1,3 +1,4 @@
+import { cls } from './esc.js';
 // CalendarWidget.js — <ada-calendar> : live agenda from /api/agenda
 // (Google-Calendar ICS feeds + local data/calendar.json events, merged
 // server-side; fb-1788188240701). Renders the next 7 days in Eastern time.
@@ -45,8 +46,8 @@ class AdaCalendar extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'glass';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'glass');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
 
     const bgClass = theme === 'transparent' ? 'bg-transparent' :
                    theme === 'solid' ? 'bg-dark-card border border-dark-border' :

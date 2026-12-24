@@ -1,3 +1,4 @@
+import { cls } from './esc.js';
 class AnalogClockWidget extends HTMLElement {
   static ensureThemeVars() {
     if (document.getElementById('ada-analog-clock-vars')) return;
@@ -33,8 +34,8 @@ class AnalogClockWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'transparent';
-    const accentColor = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'transparent');
+    const accentColor = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = '';
     let styleBg = '';
     // Default colours follow the page's light/dark mode (CSS variables below);

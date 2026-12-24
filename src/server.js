@@ -1082,21 +1082,7 @@ const taskView = (t) => t && ({ ...t, ...sharing.view(t), tags: [] });
 // only one allow-listed custom element with its declared attributes, and ids,
 // icons and links restricted to characters that cannot break out of the
 // onclick/class attributes the renderer builds them into.
-const SAFE_WIDGET_TAGS = {
-  'ada-clock': ['format', 'font'], 'ada-analog-clock': [], 'ada-countdown': ['target', 'title'],
-  'ada-timer': ['minutes', 'title'], 'ada-stopwatch': ['title'], 'ada-greeting': ['name'],
-  'ada-weather': [], 'ada-photo-frame': ['library', 'interval'],
-  'ada-todo': []   // shows only the viewer's own tagged tasks (fb-1790204578669)
-};
-function restrictWidgetHtml(html) {
-  const m = /^\s*<(ada-[a-z-]+)((?:\s+[a-z][a-z0-9-]*="[^"<>]*")*)\s*>\s*<\/\1>\s*$/.exec(String(html || ''));
-  if (!m || !SAFE_WIDGET_TAGS[m[1]]) return '';
-  const allowed = new Set([...SAFE_WIDGET_TAGS[m[1]], 'theme', 'accent']);
-  const attrs = [...m[2].matchAll(/([a-z][a-z0-9-]*)="([^"<>]*)"/g)]
-    .filter(([, k, v]) => allowed.has(k) && /^[^;(){}<>"\\]{0,200}$/.test(v))
-    .map(([, k, v]) => `${k}="${v}"`);
-  return `<${m[1]}${attrs.length ? ' ' + attrs.join(' ') : ''}></${m[1]}>`;
-}
+const { SAFE_WIDGET_TAGS, restrictWidgetHtml } = require('./widget-html');
 function restrictWidget(w, i) {
   const base = sanitizeHomepageWidget(w, i);
   if (!base) return null;

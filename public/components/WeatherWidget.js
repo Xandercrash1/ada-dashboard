@@ -1,3 +1,4 @@
+import { cls } from './esc.js';
 class WeatherWidget extends HTMLElement {
   constructor() {
     super();
@@ -48,8 +49,8 @@ class WeatherWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'glass';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'glass');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
 
     const bgClass = theme === 'transparent' ? 'bg-transparent' : 
                    theme === 'solid' ? 'bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border' :

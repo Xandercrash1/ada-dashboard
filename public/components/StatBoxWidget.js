@@ -1,3 +1,4 @@
+import { esc, cls } from './esc.js';
 class StatBoxWidget extends HTMLElement {
   // Config fields the Widget Inspector renders (fb-1789015021586).
   static configSchema = [
@@ -12,8 +13,8 @@ class StatBoxWidget extends HTMLElement {
   attributeChangedCallback() { this.render(); }
   
   render() {
-    const theme = this.getAttribute('theme') || 'transparent';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'transparent');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = '';
     if (theme === 'glass') bgClass = 'bg-dark-bg/60 backdrop-blur-xl border border-dark-border shadow-sm';
     else if (theme === 'solid') bgClass = 'bg-dark-card border border-dark-border';
@@ -23,14 +24,14 @@ class StatBoxWidget extends HTMLElement {
 
     const stat = this.getAttribute('stat') || 'todo';
     const title = this.hasAttribute('title') ? this.getAttribute('title') : 'Statistic';
-    const icon = this.getAttribute('icon') || 'fa-chart-bar';
-    // const accent = this.getAttribute('accent') || 'indigo';
+    const icon = cls(this.getAttribute('icon'), 'fa-chart-bar');
+    // const accent = cls(this.getAttribute('accent'), 'indigo');
     
     this.innerHTML = `
       <div class="${bgClass} rounded-xl p-4 flex flex-col justify-between h-full">
-        ${title ? `<div class="text-gray-500 dark:text-gray-400 text-xs font-semibold mb-2">${title}</div>` : ''}
+        ${title ? `<div class="text-gray-500 dark:text-gray-400 text-xs font-semibold mb-2">${esc(title)}</div>` : ''}
         <div class="text-2xl font-bold text-gray-900 dark:text-white flex items-end justify-between">
-          <span data-home-stat="${stat}">--</span>
+          <span data-home-stat="${esc(stat)}">--</span>
           <i class="fa-solid ${icon} text-${accent}-500/50 text-xl"></i>
         </div>
       </div>

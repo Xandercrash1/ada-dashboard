@@ -1,3 +1,4 @@
+import { cls } from './esc.js';
 class SysmonWidget extends HTMLElement {
   constructor() {
     super();
@@ -31,8 +32,8 @@ class SysmonWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'glass';
-    const accent = this.getAttribute('accent') || 'emerald';
+    const theme = cls(this.getAttribute('theme'), 'glass');
+    const accent = cls(this.getAttribute('accent'), 'emerald');
 
     const bgClass = theme === 'transparent' ? 'bg-transparent' : 
                    theme === 'solid' ? 'bg-dark-card border border-dark-border' :
@@ -63,7 +64,7 @@ class SysmonWidget extends HTMLElement {
 
   renderData() {
     if (!this.stats) return;
-    const accent = this.getAttribute('accent') || 'emerald';
+    const accent = cls(this.getAttribute('accent'), 'emerald');
     const content = this.querySelector('#sysmon-content');
     if (!content) return;
 

@@ -1,3 +1,4 @@
+import { esc, cls } from './esc.js';
 class CountdownWidget extends HTMLElement {
   // Config fields the Widget Inspector renders (fb-1789015021586).
   static configSchema = [
@@ -40,8 +41,8 @@ class CountdownWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'transparent';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'transparent');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = '';
     if (theme === 'glass') bgClass = 'bg-dark-bg/60 backdrop-blur-xl border border-dark-border shadow-sm';
     else if (theme === 'solid') bgClass = 'bg-dark-card border border-dark-border';
@@ -50,11 +51,11 @@ class CountdownWidget extends HTMLElement {
     else bgClass = '';
 
     const title = this.hasAttribute('title') ? this.getAttribute('title') : 'Countdown';
-    // const accent = this.getAttribute('accent') || 'indigo';
+    // const accent = cls(this.getAttribute('accent'), 'indigo');
     
     this.innerHTML = `
       <div class="${bgClass} rounded-xl p-4 flex flex-col justify-between h-full">
-        ${title ? `<div class="flex items-center gap-2 text-${accent}-600 dark:text-${accent}-300 mb-2"><i class="fa-solid fa-hourglass-half"></i><span class="text-xs font-semibold uppercase tracking-wider">${title}</span></div>` : ''}
+        ${title ? `<div class="flex items-center gap-2 text-${accent}-600 dark:text-${accent}-300 mb-2"><i class="fa-solid fa-hourglass-half"></i><span class="text-xs font-semibold uppercase tracking-wider">${esc(title)}</span></div>` : ''}
         <div class="timer-text text-2xl font-bold dark:text-white text-gray-900 font-mono tracking-widest text-center mt-2">--:--:--:--</div>
       </div>
     `;

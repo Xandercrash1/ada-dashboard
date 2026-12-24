@@ -1,3 +1,4 @@
+import { cls } from './esc.js';
 /**
  * GlanceWidget.js - <ada-glance> Web Component
  * 
@@ -144,8 +145,8 @@ class AdaGlance extends HTMLElement {
     const greeting = this._getGreeting();
     const colors = this._getColorClasses('indigo');
 
-    const theme = this.getAttribute('theme') || 'glass';
-    const accent = this.getAttribute('accent') || 'indigo';
+    const theme = cls(this.getAttribute('theme'), 'glass');
+    const accent = cls(this.getAttribute('accent'), 'indigo');
     let bgClass = 'bg-white/5 backdrop-blur-md border border-white/10 dark:border-white/5 shadow-sm';
     
     if (theme === 'neon') bgClass = `bg-${accent}-500/10 backdrop-blur-md border border-${accent}-500/50 shadow-[0_0_15px_rgba(0,0,0,0)] shadow-${accent}-500/30 text-${accent}-100`;

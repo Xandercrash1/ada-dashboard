@@ -1,3 +1,4 @@
+import { cls } from './esc.js';
 class ScratchpadWidget extends HTMLElement {
   constructor() {
     super();
@@ -125,8 +126,8 @@ class ScratchpadWidget extends HTMLElement {
   }
 
   render() {
-    const theme = this.getAttribute('theme') || 'glass';
-    const accent = this.getAttribute('accent') || 'amber';
+    const theme = cls(this.getAttribute('theme'), 'glass');
+    const accent = cls(this.getAttribute('accent'), 'amber');
 
     const bgClass = theme === 'transparent' ? 'bg-transparent' : 
                    theme === 'solid' ? 'bg-dark-card border border-dark-border' :
