@@ -2029,7 +2029,7 @@
           <div class="flex-1 min-w-0 space-y-1">
             <div class="todo-title-row flex items-center justify-between gap-2">
               <h4 class="text-sm font-medium text-gray-200 truncate">
-                <span class="mr-1">${emoji}</span>${escapeHtml(t.name)}${t.waitsFor ? ` <span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-300 align-middle" title="Hidden until that task is checked off">waits for: ${escapeHtml(((todoAllTasks.find(x => x.id === t.waitsFor) || {}).name) || 'another task')}</span>` : ''}${t.autoKind ? ' <span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide bg-indigo-500/15 text-indigo-300 align-middle" title="Created and kept up to date automatically (task automation)">auto</span>' : ''}
+                <span class="mr-1">${emoji}</span>${escapeHtml(t.name)}${t.waitsFor ? ` <span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-amber-500/15 text-amber-300 align-middle" title="Hidden until that task is checked off">waits for: ${escapeHtml(((todoAllTasks.find(x => x.id === t.waitsFor) || {}).name) || 'another task')}</span>` : ''}${t.autoKind ? ' <span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide bg-indigo-500/15 text-indigo-300 align-middle" title="Created and closed by automation">auto</span>' : ''}
               </h4>
               <div class="todo-actions flex items-center gap-1.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity absolute right-4 top-3 bg-dark-bg/80 backdrop-blur-sm pl-2 rounded-l-lg z-10">
                 ${t.device ? `<span class="px-2 py-0.5 rounded text-[9px] font-semibold border bg-gray-800 text-gray-300 border-gray-700" title="Needs this device">${escapeHtml(DEVICE_LABELS[t.device] || t.device)}</span>` : (t.devices && t.devices.length ? `<span class="px-2 py-0.5 rounded text-[9px] font-semibold border bg-gray-800 text-gray-300 border-gray-700" title="The first of these computers to start it claims it">${escapeHtml(devicesLabel(t.devices))}</span>` : '')}
@@ -2044,6 +2044,7 @@
               </div>
             </div>
             ${dateLabel ? `<div class="text-xs text-gray-400">${escapeHtml(dateLabel)}</div>` : ''}
+            ${t.then && t.then.name ? `<div class="todo-then text-[11px] text-gray-500 truncate">↪ then: ${escapeHtml(String(t.then.name))}${Number(t.then.dueInDays) > 0 ? ` (+${Number(t.then.dueInDays)} days)` : ''}</div>` : ''}
             ${t.notes ? `<div class="todo-note text-xs text-gray-400 leading-relaxed prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-code:text-indigo-500 dark:prose-code:text-indigo-300 line-clamp-3 cursor-pointer" onclick="this.classList.toggle('line-clamp-3')" title="Click to expand / collapse">${safeMd(t.notes)}</div>` : ''}
             <div class="flex items-center gap-3 text-[11px] text-gray-500 pt-0.5 flex-wrap">
               <span class="inline-flex items-center gap-1 text-indigo-400 font-medium"><i class="fa-solid fa-tag text-[9px]"></i> ${escapeHtml(t.project || '')}</span>
