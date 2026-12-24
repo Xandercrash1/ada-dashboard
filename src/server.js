@@ -1376,7 +1376,9 @@ function bundlePublishDir(dir, filesByName, pageLinkMap, warnings, opts) {
     html = html.replace(/(["'(;])\/media\/([A-Za-z0-9_-]{1,64})\/([^"')&\s?#]{1,200})/g, (m0, q, lib, file) => {
       const clean = path.basename(decodeURIComponent(file));
       const src = path.join(MEDIA_DIR, lib, clean);
-      if (!src.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(src)) { warnings.push(`image not found: /media/${lib}/${clean}`); return m0; }
+      // fb-1798093729939: a library the publisher can't see is dropped with the same generic warning as a missing file.
+      const visible = !o.libVisible || o.libVisible(lib);
+      if (!visible || !src.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(src)) { warnings.push(`image not found: /media/${lib}/${clean}`); return m0; }
       const dest = `${lib}-${clean}`.replace(/[^A-Za-z0-9._-]/g, '_');
       fs.copyFileSync(src, path.join(dir, 'assets', dest));
       return `${q}assets/${dest}`;
@@ -1670,7 +1672,7 @@ app.post('/api/sites/:id/publish', async (req, res) => {
   const project = (site.published && site.published.project) || projectNameFor(site.name);
   const dir = path.join(PUBLISH_TMP, project);
   try {
-    bundlePublishDir(dir, byName, linkMap, warnings, { siteUrl: `https://${project}.pages.dev`, allowIndex: req.body.index === true });
+    bundlePublishDir(dir, byName, linkMap, warnings, { siteUrl: `https://${project}.pages.dev`, allowIndex: req.body.index === true, libVisible: (lib) => mediaLibraryVisible(req, lib) });
     const url = await deployToPages(c, project, dir, !(site.published && site.published.project), byName);
     site.published = { project, url, publishedAt: new Date().toISOString(), by: ownerName(req) };
     writeSites(all);
@@ -1703,7 +1705,7 @@ app.post('/api/pages/:id/publish', async (req, res) => {
   const project = (pg.published && pg.published.project) || projectNameFor(pg.title || id);
   const dir = path.join(PUBLISH_TMP, project);
   try {
-    bundlePublishDir(dir, { 'index.html': req.body.html }, null, warnings, { siteUrl: `https://${project}.pages.dev`, allowIndex: req.body.index === true });
+    bundlePublishDir(dir, { 'index.html': req.body.html }, null, warnings, { siteUrl: `https://${project}.pages.dev`, allowIndex: req.body.index === true, libVisible: (lib) => mediaLibraryVisible(req, lib) });
     await deployToPages(c, project, dir, !(pg.published && pg.published.project), { 'index.html': req.body.html });
     const url = `https://${project}.pages.dev`;
     pg.published = { project, url, publishedAt: new Date().toISOString(), by: ownerName(req) };
