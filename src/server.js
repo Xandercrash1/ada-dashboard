@@ -2313,8 +2313,7 @@ function executeLocalToolRaw(toolName, args, role, sessionId) {
       const forPagesUser = !!(designerSess && designerSess.owner && !isAdminUserName(designerSess.owner));
       if (forPagesUser) {
         const componentsDir = path.join(__dirname, '../public/components');
-        const inAllowed = (fp) => { const t = path.resolve('/home/ubuntu', fp || ''); return t === pageDoc || t === componentsDir || t.startsWith(componentsDir + path.sep); };
-        if ((toolName === 'read_file' || toolName === 'list_directory') && !inAllowed(args.filePath || args.dirPath || args.path)) {
+        if ((toolName === 'read_file' || toolName === 'list_directory') && !require('./designerGuard').designerReadAllowed(toolName, args, { pageDoc, componentsDir })) {
           return resolve({ error: `Permission Denied: on this account the Designer can read only its page (${pageDoc}) and the component library (${componentsDir}).` });
         }
         if (!['read_file', 'list_directory', 'write_file', 'search_web', 'send_message'].includes(toolName)) {   // allow-list
