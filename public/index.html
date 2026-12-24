@@ -6241,8 +6241,16 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
     async function changeMyPassword() {
       const current = await adaPrompt({ title: 'Change password', message: 'Current password', password: true, confirmLabel: 'Next' });
       if (!current) return;
-      const next = await adaPrompt({ title: 'Change password', message: 'New password (at least 8 characters)', password: true, confirmLabel: 'Change' });
-      if (!next) return;
+      let next;
+      for (;;) {
+        next = await adaPrompt({ title: 'Change password', message: 'New password (at least 8 characters)', password: true, confirmLabel: 'Next' });
+        if (!next) return;
+        if (next.length < 8) { showAppToast('The new password must be at least 8 characters.', 'error'); continue; }
+        const again = await adaPrompt({ title: 'Change password', message: 'Repeat new password', password: true, confirmLabel: 'Change' });
+        if (!again) return;
+        if (again !== next) { showAppToast("The two passwords don't match. Try again.", 'error'); continue; }
+        break;
+      }
       const res = await fetch('/api/me/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current, next }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { showAppToast(data.error || 'Could not change the password', 'error'); return; }
