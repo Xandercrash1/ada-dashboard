@@ -620,3 +620,28 @@ test('canBuild mirrors the nightly builder\'s buildable()', () => {
   assert.strictEqual(canBuild({ status: 'new', type: 'idea', source: 'loop-agenda' }), false);
   assert.strictEqual(canBuild({ status: 'in-progress', type: 'bug' }), false);
 });
+
+test('build-now: a refused start leaves no "starting" status behind (and keeps the earlier one)', async () => {
+  const refuse = () => 'the loop is paused';
+  const h = harness({ live: true, buildEnabled: true, startBuild: refuse });
+  const tk = mk(h, { stage: 'approved' });
+  const f = path.join(h.ops, 'build-one.json');
+  let r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
+  assert.strictEqual(r.status, 409);
+  assert.ok(!fs.existsSync(f));
+  const prior = JSON.stringify({ ticket: 'fb-old', state: 'done', pid: null });
+  fs.writeFileSync(f, prior);
+  r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
+  assert.strictEqual(r.status, 409);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), prior);
+});
+
+test('build-now: the status is written before the starter runs', async () => {
+  let seen = null; let f;
+  const start = () => { seen = JSON.parse(fs.readFileSync(f, 'utf8')).state; return null; };
+  const h = harness({ live: true, buildEnabled: true, startBuild: start });
+  f = path.join(h.ops, 'build-one.json');
+  const tk = mk(h, { stage: 'approved' });
+  const r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
+  assert.strictEqual(r.status, 200); assert.strictEqual(seen, 'starting');
+});

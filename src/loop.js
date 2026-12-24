@@ -277,11 +277,17 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
       if (!running) { lastKick = Date.now(); try { kickQueue(); } catch (e) { console.log(`[loop] build queue kick failed: ${e.message}`); } }
       return res.json({ ok: true, queued: true, position, queue: queueView() });
     }
+    // Write 'starting' BEFORE launching, so a fast script's own status line can't be overwritten by ours; undo it if the start is refused.
+    const st = { ticket: tk.id, state: 'starting', message: `Starting the build of "${String(tk.title || '').slice(0, 80)}"`, at: new Date().toISOString(), pid: null };
+    let prior = null;
+    try { prior = fs.readFileSync(buildFile, 'utf8'); } catch (e) { /* no earlier status */ }
+    try { fs.writeFileSync(buildFile, JSON.stringify(st, null, 1)); } catch (e) { /* the script writes its own status */ }
     let why;
     try { why = startBuild(tk.id); } catch (e) { why = `the build could not be started (${e.message})`; }
-    if (why) return res.status(409).json({ error: `Not started: ${why}.` });
-    const st = { ticket: tk.id, state: 'starting', message: `Starting the build of "${String(tk.title || '').slice(0, 80)}"`, at: new Date().toISOString(), pid: null };
-    try { fs.writeFileSync(buildFile, JSON.stringify(st, null, 1)); } catch (e) { /* the script writes its own status */ }
+    if (why) {
+      try { if (prior === null) fs.unlinkSync(buildFile); else fs.writeFileSync(buildFile, prior); } catch (e) { /* best effort */ }
+      return res.status(409).json({ error: `Not started: ${why}.` });
+    }
     res.json({ ok: true, status: st });
   });
 
