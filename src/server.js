@@ -1358,8 +1358,13 @@ function validatePublishHtml(html) {
   const withoutAllowed = html.replace(ALLOWED_IFRAME, '').replace(/<form data-contact-form="" method="post" action="\/api\/contact"/g, '<div');
   if (/<(iframe|object|embed|form|base)\b/i.test(withoutAllowed)) return 'Published pages may only embed YouTube, Vimeo or Google Maps (from the video and map sections) — no other frames, embeds or forms.';
   // Inside tags only: escaped text such as "&lt;img onerror=…&gt;" is harmless words.
-  if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(html)) return 'Published pages may not contain event handlers.';
-  if (/(href|src)\s*=\s*["']?\s*(javascript|data|vbscript):/i.test(html)) return 'Published pages may not contain script links.';
+  if (/<[a-z][^>]*[\s/"']on[a-z]+\s*=/i.test(html)) return 'Published pages may not contain event handlers.';
+  // Decode numeric/named entities first so "&#106;avascript:" is caught too.
+  const decoded = html.replace(/&#x([0-9a-f]+);?/gi, (m0, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10FFFF)))
+    .replace(/&#(\d+);?/g, (m0, d) => String.fromCodePoint(Math.min(parseInt(d, 10), 0x10FFFF)))
+    .replace(/&(colon|tab|newline);/gi, m0 => /colon/i.test(m0) ? ':' : ' ');
+  if (/(href|src|action|formaction|xlink:href)\s*=\s*["']?[\s\x00-\x20]*(j[\s\x00-\x20]*a[\s\x00-\x20]*v[\s\x00-\x20]*a[\s\x00-\x20]*s[\s\x00-\x20]*c[\s\x00-\x20]*r[\s\x00-\x20]*i[\s\x00-\x20]*p[\s\x00-\x20]*t|data|vbscript)[\s\x00-\x20]*:/i.test(decoded)) return 'Published pages may not contain script links.';
+  if (/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh/i.test(decoded)) return 'Published pages may not contain a meta refresh.';
   // Accessibility (fb-1790206467753): every image needs a description.
   const imgs = html.match(/<img\b[^>]*>/gi) || [];
   const noAlt = imgs.filter(t => !/\salt="[^"]*\S[^"]*"/i.test(t));
@@ -1400,7 +1405,7 @@ function bundlePublishDir(dir, filesByName, pageLinkMap, warnings, opts) {
     fs.writeFileSync(path.join(dir, fileName), html);
   }
   fs.writeFileSync(path.join(dir, '404.html'), '<!DOCTYPE html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title><p style="font-family:system-ui;padding:2rem">Not found.</p>');
-  fs.writeFileSync(path.join(dir, '_headers'), `/*\n${o.allowIndex ? '' : '  X-Robots-Tag: noindex, nofollow\n'}  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n`);
+  fs.writeFileSync(path.join(dir, '_headers'), `/*\n${o.allowIndex ? '' : '  X-Robots-Tag: noindex, nofollow\n'}  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n  Content-Security-Policy: default-src 'self'; script-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://www.google.com https://challenges.cloudflare.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; connect-src 'self' https://challenges.cloudflare.com; form-action 'self'\n`);
 }
 async function deployToPages(c, project, dir, isNew, filesByName) {
   const pre = await contactFormPrereqs(c, project, filesByName);
