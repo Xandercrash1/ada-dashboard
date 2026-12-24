@@ -128,6 +128,7 @@ function build(dataDir) {
   const newId =(items) => { let id = `fb-${Date.now()}`; while (items.some((i) => i.id === id)) id = `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; return id; };
 
   function applyUpdate(item, patch, nowIso = new Date().toISOString()) {
+    if (patch.processedBy !== undefined && typeof patch.processedBy !== 'string') return { error: 'processedBy must be a string.' };
     if (patch.status !== undefined) {
       if (!STATUSES.includes(patch.status)) return { error: `Invalid status "${patch.status}". Must be one of: ${STATUSES.join(', ')}` };
       // processedAt is set the first time status leaves 'new' and kept after that (contract §2). A reopened ticket
@@ -147,7 +148,7 @@ function build(dataDir) {
     }
     if (patch.laterUntil !== undefined) { if (patch.laterUntil) item.laterUntil = String(patch.laterUntil); else delete item.laterUntil; }
     if (patch.buildAttempts !== undefined) item.buildAttempts = Math.max(0, Number(patch.buildAttempts) || 0);
-    if (patch.processedBy !== undefined) item.processedBy = patch.processedBy;
+    if (patch.processedBy !== undefined) item.processedBy = patch.processedBy.trim().slice(0, 100);
     if (patch.notes !== undefined) item.notes = typeof patch.notes === 'string' ? clipTail(patch.notes, MAX_NOTES) : patch.notes;
     if (patch.needsAlex !== undefined) {
       if (patch.needsAlex && !item.needsAlex) delete item.taskId;   // flagged again: a fresh task, not the old finished one

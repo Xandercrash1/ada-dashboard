@@ -31,6 +31,16 @@ test('create, then the same key: open -> updated (no second ticket), closed -> r
   const ids = s.read().map((i) => i.id); assert.strictEqual(new Set(ids).size, ids.length);
 });
 
+test('processedBy must be a string and is trimmed and clipped to 100 chars', () => {
+  const s = T.open(tmp());
+  const { item } = s.create({ type: 'bug', title: 'x' });
+  assert.strictEqual(s.update(item.id, { processedBy: '  nightly  ' }).item.processedBy, 'nightly');
+  assert.strictEqual(s.update(item.id, { processedBy: 'a'.repeat(10000) }).item.processedBy.length, 100);
+  assert.ok(s.update(item.id, { status: 'done', processedBy: { evil: true } }).error);
+  const after = s.get ? s.get(item.id) : null;
+  if (after) { assert.strictEqual(after.processedBy, 'a'.repeat(100)); assert.notStrictEqual(after.status, 'done'); }
+});
+
 test('validation, update, remove, and a broken file is never overwritten', () => {
   const dir = tmp(), s = T.open(dir);
   assert.ok(s.create({ type: 'nope', title: 'x' }).error);
