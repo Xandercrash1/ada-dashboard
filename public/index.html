@@ -152,6 +152,8 @@
   <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
+    /* Hide the browser's own clear button; the custom x is used instead. */
+    #todo-manage-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
     /* Theme tokens. The Tailwind dark.* palette points at these vars. */
     :root, [data-theme="dark"] {
       --bg: #121212; --card: #121212; --bg-rgb: 18 18 18; --card-rgb: 18 18 18; --border: rgba(255, 255, 255, 0.05); --accent: rgba(255, 255, 255, 0.08); --text: #e2e8f0;
@@ -420,7 +422,7 @@
       <div id="todo-sub-manage" class="hidden space-y-4">
         <div class="relative">
           <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 text-xs"></i>
-          <input id="todo-manage-search" type="search" oninput="filterTodoManageSearch(this.value)" placeholder="Search tasks, notes, projects..." autocomplete="off" class="w-full bg-dark-card border border-dark-border rounded-xl pl-9 pr-9 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500">
+          <input id="todo-manage-search" type="search" oninput="filterTodoManageSearch(this.value)" placeholder="Search tasks, notes, projects..." autocomplete="off" data-protonpass-ignore="true" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other"class="w-full bg-dark-card border border-dark-border rounded-xl pl-9 pr-9 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500">
           <button id="todo-manage-search-clear" type="button" onclick="clearTodoManageSearch()" aria-label="Clear search" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="bg-dark-card p-3.5 rounded-2xl border border-dark-border flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-md">
@@ -987,7 +989,7 @@
           <option value="all">All types</option>
         </select>
 
-        <input type="search" id="feedback-search" oninput="searchFeedback(this.value)" placeholder="Search tickets..." aria-label="Search tickets" autocomplete="off" class="bg-dark-bg border border-dark-border rounded-xl px-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500">
+        <input type="search" id="feedback-search" oninput="searchFeedback(this.value)" placeholder="Search tickets..." aria-label="Search tickets" autocomplete="off" data-protonpass-ignore="true" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other"class="bg-dark-bg border border-dark-border rounded-xl px-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500">
       </div>
 
       <!-- Feedback List -->
