@@ -214,7 +214,8 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     let pool = d.items.map((i) => ({ ...i }));
     for (const p of d.plan.filter((x) => !x.cooked && x.recipeId && x.date >= t && x.date <= until).sort((a, b) => a.date.localeCompare(b.date))) {
       const r = findRecipe(d, p.recipeId); if (!r) continue;
-      const pc = R.planCook(r, pool, 1);
+      // Food that is past its last good day by the meal's date doesn't count as on hand.
+      const pc = R.planCook(r, pool.filter((i) => !i.expiresOn || String(i.expiresOn) >= p.date), 1);
       for (const u of pc.uses) { const it = pool.find((i) => i.id === u.itemId); if (it) it.qty = u.leftAfter; }
       pool = pool.filter((i) => i.qty > 0);
       for (const m of pc.missing) want(m.ingredient, m.short != null ? m.short : m.qty, m.unit, `${r.name} (${p.date.slice(5)})`);

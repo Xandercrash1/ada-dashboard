@@ -164,6 +164,20 @@ test('shopping: compatible units are summed, incompatible units keep separate li
   } finally { s.close(); }
 });
 
+test('shopping: food expiring before the planned meal is not counted as on hand', async () => {
+  const { s, call } = server();
+  try {
+    const id = (await call('POST', '/recipes', { name: 'Roast chicken', servings: 2, ingredients: [{ name: 'chicken breast', qty: 1, unit: 'lb' }] })).body.recipe.id;
+    await call('POST', '/plan', { date: '2026-11-27', meal: 'dinner', recipeId: id });
+    await call('POST', '/items', { name: 'Chicken breast', qty: 2, unit: 'lb', location: 'fridge', expiresOn: '2026-11-25' });
+    let list = (await call('GET', '/state')).body.shopping;
+    assert.ok(list.some((x) => /chicken/i.test(x.name)), 'expires before the meal: needs buying');
+    await call('POST', '/items', { name: 'Chicken breast', qty: 2, unit: 'lb', location: 'freezer', expiresOn: '2027-03-01' });
+    list = (await call('GET', '/state')).body.shopping;
+    assert.ok(!list.some((x) => /chicken/i.test(x.name)), 'in-date chicken covers it');
+  } finally { s.close(); }
+});
+
 test('assistant: block applied by the server, a cook with something missing turns into a question', async () => {
   const replies = [
     'Got it, adding those.\n<kitchen>{"add":[{"name":"Ground beef","qty":1,"unit":"lb","location":"fridge","category":"ground_meat"},{"name":"Spaghetti","qty":1,"unit":"box","location":"pantry"}],"recipe":{"name":"Spaghetti bolognese","servings":4,"ingredients":[{"name":"ground beef","qty":1,"unit":"lb"},{"name":"spaghetti","qty":1,"unit":"box"},{"name":"crushed tomatoes","qty":1,"unit":"can"}]}}</kitchen>',

@@ -80,7 +80,7 @@
   // Rough "do I have it" for the recipe list (the server does the real check when cooking).
   function R_have(r) {
     const norm = (s) => String(s).toLowerCase().replace(/[^a-z ]/g, '').replace(/s\b/g, '').trim();
-    const names = S.v.items.map((i) => norm(i.name));
+    const names = S.v.items.filter((i) => i.status !== 'expired').map((i) => norm(i.name));
     const skip = new Set(['salt', 'pepper', 'water', 'salt and pepper', 'black pepper']);
     const ings = r.ingredients.filter((x) => !skip.has(norm(x.name)));
     const missing = ings.filter((x) => { const n = norm(x.name); return !names.some((m) => m === n || m.includes(n) || n.includes(m)); }).length;
