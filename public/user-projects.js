@@ -310,6 +310,18 @@
   }
 
   // What a site asks for from inside its frame. Only this project, only as the signed-in person.
+  // The route a frame request maps to, or '' when an id is malformed ('.' and '..' would otherwise survive
+  // encodeURIComponent and climb out to the project's own routes).
+  function framePath(id, op, args) {
+    const a = args || {};
+    const ok = (v, re) => typeof v === 'string' && re.test(v);
+    const base = `/api/user-projects/${id}`;
+    if (op === 'photoUrl') return ok(a.photo, /^[a-f0-9]{16}$/) ? `${base}/photos/${a.photo}` : '';
+    if (!['all', 'add', 'update', 'remove'].includes(op) || !ok(a.list, /^[A-Za-z0-9_-]{1,60}$/)) return '';
+    const list = `${base}/data/${a.list}`;
+    if (op === 'all' || op === 'add') return list;
+    return ok(a.entry, /^[a-f0-9]{12}$/) ? `${list}/${a.entry}` : '';
+  }
   let activeFrame = null;
   window.addEventListener('message', async (e) => {
     const a = activeFrame;
@@ -323,15 +335,16 @@
     if (e.data.ada === undefined) return;
     const { op, args } = e.data;
     const base = `/api/user-projects/${a.id}`;
-    const list = args && args.list ? `${base}/data/${encodeURIComponent(args.list)}` : '';
+    const url = framePath(a.id, op, args);
     let result, error;
     try {
-      if (op === 'all') result = await api(list);
-      else if (op === 'add') result = await api(list, 'POST', args.value);
-      else if (op === 'update') result = await api(`${list}/${encodeURIComponent(args.entry)}`, 'PATCH', args.value);
-      else if (op === 'remove') result = await api(`${list}/${encodeURIComponent(args.entry)}`, 'DELETE');
+      if (['all', 'add', 'update', 'remove', 'photoUrl'].includes(op) && !url) error = 'Not available.';
+      else if (op === 'all') result = await api(url);
+      else if (op === 'add') result = await api(url, 'POST', args.value);
+      else if (op === 'update') result = await api(url, 'PATCH', args.value);
+      else if (op === 'remove') result = await api(url, 'DELETE');
       else if (op === 'savePhoto') result = (await api(`${base}/photos`, 'POST', { base64: args.base64 })).id;
-      else if (op === 'photoUrl') result = (await api(`${base}/photos/${encodeURIComponent(args.photo)}`)).url;
+      else if (op === 'photoUrl') result = (await api(url)).url;
       else if (op === 'lookupFood') result = await api(`/api/food-lookup?q=${encodeURIComponent(args.q || '')}${args.brands ? '&brands=1' : ''}`);
       else error = 'Not available.';
     } catch (err) { error = err.message; }
@@ -633,5 +646,5 @@
     } catch (e) { body.replaceChildren(el('p', { class: 'text-sm text-rose-500' }, e.message)); }
   }
 
-  window.AdaUserProjects = { renderList, renderProjectPages, show };
+  window.AdaUserProjects = { renderList, renderProjectPages, show, framePath };
 })();
