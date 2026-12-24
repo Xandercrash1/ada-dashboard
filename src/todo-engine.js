@@ -100,7 +100,7 @@ function isValidFrequency(freq) {
   m = RE_FORTNIGHT.exec(freq);
   if (m) return WEEKDAY_ABBR[m[1]] !== undefined;
   m = RE_MONTHLY.exec(freq);
-  if (m) return true;
+  if (m) { const n = Number(m[1]); return n >= 1 && n <= 31; }
   return false;
 }
 

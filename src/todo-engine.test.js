@@ -282,6 +282,16 @@ console.log('--- duplicate-name completion targets only the matching id (contrac
   passed++;
 }
 
+// fb-1798097687969: Monthly day must be 1-31
+{
+  assert.strictEqual(engine.isValidFrequency('Monthly (0)'), false);
+  assert.strictEqual(engine.isValidFrequency('Monthly (32)'), false);
+  assert.strictEqual(engine.isValidFrequency('Monthly (1st)'), true);
+  assert.strictEqual(engine.isValidFrequency('Monthly (31)'), true);
+  console.log('ok - Monthly day outside 1-31 is rejected');
+  passed++;
+}
+
 console.log(`\n${passed} checks passed.`);
 if (process.exitCode) {
   console.error('\nSOME CHECKS FAILED.');
