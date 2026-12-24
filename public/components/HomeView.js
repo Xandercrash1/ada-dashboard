@@ -536,6 +536,85 @@ class HomeView extends HTMLElement {
 
   closeTalk() { if (this.talkOpen) this.talkOpen.close(); }
 
+  // Talk it over on a late task (fb-1798072300591): same panel as openTalk, but about one task. The agent only
+  // proposes; each button below is Alex's tap, and the server applies the stored proposal (src/task-talk.js).
+  async openTaskTalk(t, onSaved) {
+    this.closeTalk();
+    const base = `/api/todo/tasks/${encodeURIComponent(t.id)}/talk`;
+    const opener = document.activeElement;
+    const back = el('div', 'h-talk-back'), panel = el('div', 'h-talk');
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-labelledby', 'h-talk-title');
+    const head = el('div', 'h-talk-head'), h = el('h2', '', t.name); h.id = 'h-talk-title';
+    const x = el('button', 'h-talk-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close the talk');
+    head.append(h, x);
+    const log = el('div', 'h-talk-log'); log.setAttribute('aria-live', 'polite');
+    const prop = el('div', 'h-talk-prop'); prop.hidden = true;
+    const err = el('p', 'h-talk-note', ''); err.setAttribute('role', 'alert'); err.hidden = true;
+    const text = el('textarea'); text.maxLength = 2000; text.rows = 2; text.placeholder = 'Talk it over…'; text.setAttribute('aria-label', 'Your message');
+    const acts = el('div', 'h-actions'), send = el('button', 'go', 'Send'); send.type = 'button';
+    const left = el('p', 'h-talk-note', '');
+    acts.append(left, send); left.style.marginRight = 'auto'; left.style.alignSelf = 'center';
+    panel.append(head, log, prop, err, text, acts);
+    let state = null;
+    const close = () => { back.remove(); panel.remove(); document.removeEventListener('keydown', onKey); this.talkOpen = null; if (opener && opener.focus) opener.focus(); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    x.onclick = close; back.onclick = close;
+    document.addEventListener('keydown', onKey);
+    this.talkOpen = { close };
+    const draw = (thinking) => {
+      const msgs = (state && state.messages) || [];
+      const rows = msgs.map(m => el('p', 'h-talk-msg ' + (m.role === 'alex' ? 'alex' : m.role === 'error' ? 'error' : 'agent'), m.text));
+      if (!msgs.length && !thinking) rows.push(el('p', 'h-talk-msg wait', 'Ask anything about this task.'));
+      if (thinking) rows.push(el('p', 'h-talk-msg wait', 'Thinking…'));
+      log.replaceChildren(...rows); log.scrollTop = log.scrollHeight;
+      const p = state && state.proposal;
+      prop.hidden = !p;
+      if (p) {
+        const pa = el('div', 'h-actions');
+        const date = el('input'); date.type = 'date'; date.value = p.due || ''; date.setAttribute('aria-label', 'New due date');
+        const label = { reschedule: 'Move the date', done: 'Mark done', delete: 'Yes, delete', pm: 'Hand to VPS PM' }[p.next] || 'Confirm';
+        const go = el('button', p.next === 'delete' ? '' : 'go', label); go.type = 'button';
+        pa.append(go);
+        prop.replaceChildren(el('p', 'h-talk-note', 'Proposed'), el('p', '', p.summary), el('p', 'h-talk-note', 'Next: ' + ((state.outcomes || {})[p.next] || p.next)), ...(p.next === 'reschedule' ? [date] : []), pa);
+        go.onclick = async () => {
+          go.disabled = true; err.hidden = true;
+          const body = { confirm: true, proposalAt: p.at, ...(p.next === 'reschedule' ? { due: date.value } : {}), ...(p.next === 'delete' ? { deleteConfirm: true } : {}) };
+          let r = null, j = null;
+          try { r = await fetch(base + '/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); j = await r.json().catch(() => null); } catch (e) { /* below */ }
+          if (r && r.ok) { close(); if (onSaved) await onSaved(j); return; }
+          go.disabled = false; err.textContent = (j && j.error) || 'That didn’t save. Try again.'; err.hidden = false;
+        };
+      }
+      const turns = state ? state.turnsLeft : null;
+      left.textContent = turns != null && turns <= 5 ? `${turns} messages left` : '';
+      send.disabled = !!thinking || turns === 0;
+    };
+    this.append(back, panel);
+    draw(true);
+    let r = null;
+    try { r = await fetch(base); state = await r.json().catch(() => null); } catch (e) { /* below */ }
+    if (!r || !r.ok) { err.textContent = (state && state.error) || 'Couldn’t open the talk.'; err.hidden = false; state = null; draw(false); send.disabled = true; return; }
+    while (state && state.busy && this.talkOpen && this.talkOpen.close === close) {
+      draw(true);
+      await new Promise((ok) => setTimeout(ok, 2000));
+      try { const r2 = await fetch(base); const j2 = r2.ok ? await r2.json().catch(() => null) : null; if (j2 && Array.isArray(j2.messages)) state = j2; else break; } catch (e) { break; }
+    }
+    draw(false); text.focus();
+    send.onclick = async () => {
+      const message = text.value.trim();
+      if (!message) { err.textContent = 'Type a message first.'; err.hidden = false; text.focus(); return; }
+      err.hidden = true;
+      state = { ...state, messages: [...state.messages, { role: 'alex', text: message }] };
+      text.value = ''; draw(true);
+      let res = null, j = null;
+      try { res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }) }); j = await res.json().catch(() => null); } catch (e) { /* below */ }
+      if (j && Array.isArray(j.messages)) state = j;
+      else { state = { ...state, messages: state.messages.slice(0, -1) }; text.value = message; err.textContent = (j && j.error) || 'That didn’t send. Try again.'; err.hidden = false; }
+      draw(false); text.focus();
+    };
+    text.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send.onclick(); };
+  }
+
   // Just answered: what was sent, and an Edit button until the minute is up (the server locks it then too).
   decSentRow(x) {
     const li = el('li'), box = el('div', 'h-dec');
@@ -576,7 +655,8 @@ class HomeView extends HTMLElement {
     this.r.odname.textContent = t.name;
     this.r.odmeta.textContent = `${t.project || 'No project'} \u00b7 ${n} ${n === 1 ? 'day' : 'days'} overdue \u00b7 due ${d.dueDate}`;
     const defer = el('button', 'go', 'Move to\u2026'), edit = el('button', '', 'Edit'), del = el('button', '', 'Delete');
-    defer.type = 'button'; edit.type = 'button'; del.type = 'button';
+    const talk = el('button', '', 'Talk it over');
+    defer.type = 'button'; edit.type = 'button'; del.type = 'button'; talk.type = 'button';
     const handled = async () => { try { await fetch('/api/todo/overdue-review/handled', { method: 'POST' }); } catch (e) { /* the card returns on reload */ } this.r.od.hidden = true; };
     // Move to: one tap changes only the date (src/task-move.js); a repeating task skips this time. That handles the card.
     defer.onclick = () => {
@@ -603,7 +683,9 @@ class HomeView extends HTMLElement {
       await handled();
       if (window.showToast) window.showToast(`Deleted \u201c${t.name}\u201d`, 'success');
     };
-    this.r.odacts.replaceChildren(defer, edit, del);
+    // Talk it over: opens the chat panel for this task; only a confirm tap inside it changes anything.
+    talk.onclick = () => this.openTaskTalk(t, async () => { await handled(); });
+    this.r.odacts.replaceChildren(defer, edit, talk, del);
   }
 
   // Kitchen (2026-11-24): two cards from the shared 303 kitchen, each shown only when it has something:
