@@ -5,6 +5,8 @@
  */
 const MAX_NAME_CHARS = 80;
 const MAX_PROMPT_CHARS = 50000;
+const MAX_ASYNC_MESSAGE_CHARS = 20000;
+const MAX_FROM_CHARS = 100;
 
 // A session name is trimmed, then cut to MAX_NAME_CHARS (by code point, so an emoji is never split).
 function sessionName(name) {
@@ -23,4 +25,16 @@ function chatPrompt(prompt) {
   return { value };
 }
 
-module.exports = { sessionName, chatPrompt, MAX_NAME_CHARS, MAX_PROMPT_CHARS };
+// An async message (posted without a prompt) needs text within the limit. Too long is refused, not cut.
+// `from` is kept only if it is a short string, otherwise it becomes null.
+function asyncMessage(text, from) {
+  if (text === undefined || text === null) return { error: 'text is required' };
+  if (typeof text !== 'string') return { error: 'text must be text.' };
+  const value = text.trim();
+  if (!value) return { error: 'text is required' };
+  if (value.length > MAX_ASYNC_MESSAGE_CHARS) return { error: `Message is too long (${value.length} characters; the limit is ${MAX_ASYNC_MESSAGE_CHARS}).` };
+  const fromId = typeof from === 'string' && from.length > 0 && from.length <= MAX_FROM_CHARS ? from : null;
+  return { value, from: fromId };
+}
+
+module.exports = { sessionName, chatPrompt, asyncMessage, MAX_NAME_CHARS, MAX_PROMPT_CHARS, MAX_ASYNC_MESSAGE_CHARS, MAX_FROM_CHARS };

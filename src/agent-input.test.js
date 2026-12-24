@@ -20,6 +20,23 @@ test('chat prompt: text within the limit only', () => {
   for (const bad of ['', '   ', undefined, null, {}, ['a']]) assert.ok(chatPrompt(bad).error, String(bad));
 });
 
+test('async message: text within the limit, from kept only if a short string', () => {
+  const { asyncMessage, MAX_ASYNC_MESSAGE_CHARS, MAX_FROM_CHARS } = require('./agent-input');
+  assert.deepStrictEqual(asyncMessage('  hi  ', 'abc'), { value: 'hi', from: 'abc' });
+  assert.strictEqual(asyncMessage('x'.repeat(MAX_ASYNC_MESSAGE_CHARS)).value.length, MAX_ASYNC_MESSAGE_CHARS);
+  assert.match(asyncMessage('x'.repeat(MAX_ASYNC_MESSAGE_CHARS + 1)).error, /too long/);
+  for (const bad of [undefined, null, '', '   ']) assert.match(asyncMessage(bad).error, /required/);
+  for (const bad of [42, {}, ['a'], true]) assert.match(asyncMessage(bad).error, /must be text/);
+  for (const bad of [42, {}, ['a'], '', 'f'.repeat(MAX_FROM_CHARS + 1)]) assert.strictEqual(asyncMessage('hi', bad).from, null);
+});
+
+test('server.js wiring: async messages route uses the check', () => {
+  const s = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
+  const i = s.indexOf("app.post('/api/agent/sessions/:id/messages'");
+  assert.ok(i > 0);
+  assert.match(s.slice(i, i + 1200), /agentInput\.asyncMessage\(text, from\)/);
+});
+
 test('server.js wiring: rename and chat use the checks and tolerate a missing body', () => {
   const s = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
   const route = (start) => s.slice(s.indexOf(start), s.indexOf(start) + 1500);

@@ -4058,16 +4058,17 @@ app.get('/api/agent/sessions/:id/job', (req, res) => {
 app.post('/api/agent/sessions/:id/messages', (req, res) => {
   try {
     const { text, role, from } = req.body || {};
-    if (!text || !String(text).trim()) return res.status(400).json({ error: 'text is required' });
+    const checked = agentInput.asyncMessage(text, from);
+    if (checked.error) return res.status(400).json({ error: checked.error });
     // Anything not explicitly 'user' is an agent message. Accepting arbitrary
     // role strings would put values in the store that renderChatMessages has
     // no branch for, and they would render as blank bubbles.
     const message = {
       role: role === 'user' ? 'user' : 'agent',
-      text: String(text).trim(),
+      text: checked.value,
       timestamp: new Date().toISOString(),
       async: true,
-      fromSessionId: from || null
+      fromSessionId: checked.from
     };
     if (!appendMessageFreshly(req.params.id, message)) {
       return res.status(404).json({ error: 'Session not found' });
