@@ -137,6 +137,10 @@ class HomeView extends HTMLElement {
         <ul class="h-rows" data-r="prows"></ul>
         <p class="h-sum" data-r="pbuild" aria-live="polite" hidden></p>
       </section>
+      <section aria-labelledby="h-dep" data-r="dep" hidden><h2 id="h-dep">Ready to deploy</h2>
+        <p class="h-sum" data-r="dsm" aria-live="polite"></p>
+        <ul class="h-rows" data-r="dprows"></ul>
+      </section>
       <section aria-labelledby="h-dec" data-r="dec" hidden><h2 id="h-dec" data-r="dhead">Needs your decision</h2>
         <p class="h-sum" data-r="dsum" aria-live="polite"></p>
         <ul class="h-rows" data-r="drows"></ul>
@@ -229,6 +233,7 @@ class HomeView extends HTMLElement {
 
   disconnectedCallback() {
     clearInterval(this.photoTimer);
+    if (this.depTimer) clearTimeout(this.depTimer);
     document.removeEventListener('visibilitychange', this.onVisible);
     this.closeTalk();
   }
@@ -257,6 +262,7 @@ class HomeView extends HTMLElement {
     if (this.isAdmin) this.loadAdmin();
     if (this.isAdmin) this.loadProposals();
     if (this.isAdmin && this.me.username === 'alex') this.pollBuild(false);
+    if (this.isAdmin && this.me.username === 'alex') this.loadDeploys();
     if (this.isAdmin) this.loadDecisions();
     if (this.isAdmin && this.me.username === 'alex') this.loadOverdue();
   }
@@ -312,6 +318,79 @@ class HomeView extends HTMLElement {
       box.append(name, why, full, acts); li.append(box);
       return li;
     }));
+  }
+
+  // "Ready to deploy" (fb-1798007819024, Alex only): the open Deploy tasks, oldest first. Deploy uses the Tasks-tab path
+  // (POST .../complete, the server's "Are you sure?" confirm, then {confirm:true}); the server still decides who may tick it.
+  async loadDeploys() {
+    let tasks = null;
+    try { tasks = await getJson('/api/todo/tasks'); } catch (e) { /* keep what is shown */ }
+    if (!Array.isArray(tasks)) return;
+    this.depOpen = tasks.filter(t => t.autoKind === 'deploy')
+      .sort((a, b) => String(a.createdAt || a.dueDate || '').localeCompare(String(b.createdAt || b.dueDate || '')));
+    this.drawDeploys();
+  }
+  drawDeploys() {
+    const busy = this.depBusy = this.depBusy || new Map();
+    const open = this.depOpen || [];
+    const items = open.map(t => ({ t, b: busy.get(t.id) }));
+    for (const [id, b] of busy) if (!open.some(t => t.id === id)) items.push({ t: b.task, b });   // ticked: the task is gone, the result stays
+    this.r.dep.hidden = !items.length;
+    this.r.dsm.textContent = items.length ? plural(items.length, 'change') + ' tested and waiting for your deploy' : '';
+    this.r.dprows.replaceChildren(...items.map(({ t, b }) => {
+      const li = el('li', 'h-event'), box = el('div', '');
+      box.style.display = 'grid'; box.style.gap = '4px'; box.style.width = '100%'; box.style.minWidth = '0';
+      const notes = String(t.notes || '');
+      const summary = notes.includes('\n\n') ? notes.slice(notes.indexOf('\n\n') + 2).trim() : '';
+      const name = el('span', 'h-idea', String(t.name || '').replace(/^Deploy: /, '').replace(/ \(tested\)$/, ''));
+      const why = el('span', 'h-who', summary.split('\n')[0].slice(0, 220));
+      const acts = el('div', 'h-actions'), status = el('span', 'h-who', b ? b.text : '');
+      status.setAttribute('aria-live', 'polite');
+      const btn = el('button', 'go', 'Deploy'); btn.type = 'button';
+      btn.disabled = !!(b && b.active);
+      btn.hidden = !!(b && b.done);
+      btn.onclick = () => this.deploy(t);
+      acts.append(btn);
+      box.append(name, why, acts, status); li.append(box);
+      return li;
+    }));
+  }
+  async deploy(t) {
+    const busy = this.depBusy = this.depBusy || new Map();
+    const url = `/api/todo/tasks/${encodeURIComponent(t.id)}/complete`;
+    const set = (text, extra) => { busy.set(t.id, { task: t, text, ...extra }); this.drawDeploys(); };
+    set('Deploying…', { active: true });
+    let res = null, d = {};
+    try {
+      res = await fetch(url, { method: 'POST' });
+      if (res.status === 409) {
+        d = await res.json().catch(() => ({}));
+        if (!(d.needsConfirm && confirm(d.error))) { busy.delete(t.id); this.drawDeploys(); return; }
+        res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+      }
+      if (!res.ok) d = await res.json().catch(() => ({}));
+    } catch (e) { res = null; }
+    if (!res || !res.ok) { set(`Didn’t deploy. ${(d && d.error) || 'No answer from the server.'}`, {}); return; }
+    busy.get(t.id).key = t.autoKey; busy.get(t.id).tries = 0;
+    this.pollDeploys();
+  }
+  // Refresh every few seconds until each ticked Deploy settles: deployed, or given back.
+  async pollDeploys() {
+    clearTimeout(this.depTimer);
+    let list = null;
+    try { list = await getJson('/api/feedback'); } catch (e) { /* try again below */ }
+    let pending = false;
+    for (const [id, b] of this.depBusy) {
+      if (!b.active || !b.key) continue;
+      const tk = Array.isArray(list) ? list.find(i => i.id === b.key) : null;
+      b.tries = (b.tries || 0) + 1;
+      if (tk && tk.stage === 'deployed') { b.active = false; b.done = true; b.text = 'Deployed.'; }
+      else if (tk && tk.stage !== 'deploying') { b.active = false; b.text = 'Gave back. The deploy didn’t go through and nothing changed. The VPS PM will say why.'; }
+      else if (b.tries > 150) { b.active = false; b.text = 'Still deploying. Check the Tasks tab or Server later.'; }
+      else pending = true;
+    }
+    this.drawDeploys();
+    if (pending) this.depTimer = setTimeout(() => this.pollDeploys(), 4000);
   }
 
   // Build now (fb-1798008842062): start the build, then show "Building…" and the result here without a reload.
