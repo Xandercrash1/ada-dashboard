@@ -14,7 +14,10 @@ async function setup(opts) {
   fs.writeFileSync(path.join(d, 'login.html'), 'x');
   const app = express();
   app.set('trust proxy', 'loopback');
-  const m = auth.mountAuth(app, { usersFile: path.join(d, 'users.json'), loginHtmlFile: path.join(d, 'login.html'), behindProxy: true, localTokenFile: tokenFile, requireLocalToken: !!(opts && opts.require) });
+  // Own credentials file: the real one isn't readable in the builder sandbox (same as system-user.test.js).
+  const credFile = path.join(d, 'creds.json'); const salt = require('crypto').randomBytes(16);
+  fs.writeFileSync(credFile, JSON.stringify({ salt: salt.toString('hex'), passwordHash: auth.hashPassword('pw', salt).toString('hex'), sessionSecret: require('crypto').randomBytes(32).toString('hex') }));
+  const m = auth.mountAuth(app, { credentialsFile: credFile, usersFile: path.join(d, 'users.json'), loginHtmlFile: path.join(d, 'login.html'), behindProxy: true, localTokenFile: tokenFile, requireLocalToken: !!(opts && opts.require) });
   app.use(m.requireAuth);
   app.get('/api/local-trust-report', m.localTrustReport);
   app.get('/api/who', (req, res) => res.json(req.user));
