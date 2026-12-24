@@ -59,6 +59,25 @@ test('urgency: the Feedback form values are kept, anything else is dropped', () 
   }
 });
 
+test('urgency: a repeat report raises it, never lowers it, also when reopened', () => {
+  const s = T.open(tmp());
+  const mk = (urgency) => s.create({ type: 'bug', title: 'u', dedupeKey: 'k:urg', urgency });
+  assert.strictEqual(mk('low').item.urgency, 'low');
+  const up = mk('critical').item;
+  assert.strictEqual(up.urgency, 'critical');
+  assert.match(up.notes, /Urgency raised/);
+  assert.strictEqual(mk('low').item.urgency, 'critical');
+  s.update(up.id, { status: 'done' });
+  assert.strictEqual(mk('high').item.urgency, 'critical');
+  s.update(up.id, { status: 'done' });
+  const s2 = T.open(tmp());
+  const a = s2.create({ type: 'bug', title: 'u', dedupeKey: 'k2', urgency: 'low' }).item;
+  s2.update(a.id, { status: 'done' });
+  const r = s2.create({ type: 'bug', title: 'u', dedupeKey: 'k2', urgency: 'high' });
+  assert.strictEqual(r.outcome, 'reopened');
+  assert.strictEqual(r.item.urgency, 'high');
+});
+
 test('size caps: title, body and notes are truncated with a marker; normal tickets are unchanged', () => {
   const s = T.open(tmp());
   const big = 'x'.repeat(10000);

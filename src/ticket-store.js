@@ -119,7 +119,13 @@ function build(dataDir) {
   }
   const clearLinks = (t) => { delete t.taskId; delete t.stagedAt; delete t.sessionId; delete t.stage; delete t.buildAttempts; delete t.laterUntil; };   // a fresh round in the loop too
   const note = (t, line) => { t.notes = clipTail(t.notes ? `${t.notes}\n${clip(String(line), MAX_NOTES)}` : clip(String(line), MAX_NOTES), MAX_NOTES); };
-  const newId = (items) => { let id = `fb-${Date.now()}`; while (items.some((i) => i.id === id)) id = `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; return id; };
+  // A repeat report can raise a ticket's urgency, never lower it.
+  function raiseUrgency(t, urgency, now) {
+    if (!URGENCIES.includes(urgency) || URGENCIES.indexOf(urgency) <= URGENCIES.indexOf(t.urgency)) return;
+    note(t, `[auto] Urgency raised ${now}: ${t.urgency || 'none'} -> ${urgency}.`);
+    t.urgency = urgency;
+  }
+  const newId =(items) => { let id = `fb-${Date.now()}`; while (items.some((i) => i.id === id)) id = `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; return id; };
 
   function applyUpdate(item, patch, nowIso = new Date().toISOString()) {
     if (patch.status !== undefined) {
@@ -163,6 +169,7 @@ function build(dataDir) {
         same.repeats = (same.repeats || 1) + 1; same.lastSeenAt = now; same.updatedAt = now;
         if (f.body && f.body !== same.body) note(same, `[auto] Seen again ${now}: ${String(f.body).slice(0, MAX_SEEN_BODY)}`);
         if (f.needsAlex && !same.needsAlex) { delete same.taskId; same.needsAlex = true; }
+        raiseUrgency(same, f.urgency, now);
         return { item: same, outcome: 'updated' };
       }
       if (same && same.status === 'wont-do') {   // Alex decided against it: counted and noted, never reopened
@@ -175,6 +182,7 @@ function build(dataDir) {
         same.status = 'new'; same.repeats = (same.repeats || 1) + 1; same.lastSeenAt = now; same.updatedAt = now;
         if (f.needsAlex !== undefined) same.needsAlex = !!f.needsAlex;
         clearLinks(same);
+        raiseUrgency(same, f.urgency, now);
         if (STAGES.includes(f.stage)) same.stage = f.stage;   // a re-raised proposal goes back on the card   // the old task, stage and session belonged to the last round; the sync makes a new task if needed
         return { item: same, outcome: 'reopened' };
       }
