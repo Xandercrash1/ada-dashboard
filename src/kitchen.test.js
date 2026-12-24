@@ -316,6 +316,20 @@ test('who ate: picker shows you plus opted-in members only, names only; defaults
     assert.strictEqual(ep.meal, 'dinner'); assert.strictEqual(ep.date, '2026-11-23'); assert.strictEqual(ep.dish, 'Chili');
   } finally { s.close(); }
 });
+test('who ate: a double tap logs once; a later time or another dish logs again', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kitchen-dup-'));
+  let now = new Date('2026-11-24T18:00:00Z');
+  const n = nutrition.create({ dataDir, clock: () => now });
+  const args = { by: 'alex', byName: 'Alex', eaters: [{ username: 'alex', servings: 1 }], name: 'Chili', per: { calories: 450 }, date: '2026-11-24', meal: 'dinner' };
+  assert.deepStrictEqual(n.household.logShared(args), [{ username: 'alex', ok: true }]);
+  assert.deepStrictEqual(n.household.logShared(args), [{ username: 'alex', ok: true, duplicate: true }]);
+  assert.strictEqual(n.load('alex').entries.length, 1);
+  n.household.logShared({ ...args, name: 'Soup' });
+  assert.strictEqual(n.load('alex').entries.length, 2);
+  now = new Date('2026-11-24T18:03:00Z');
+  assert.deepStrictEqual(n.household.logShared(args), [{ username: 'alex', ok: true }]);
+  assert.strictEqual(n.load('alex').entries.length, 3);
+});
 test('who ate: one confirm logs everyone chosen; a non-opted-in person is refused and nothing is written for them', async () => {
   const { s, call, dataDir, n } = eatServer();
   try {

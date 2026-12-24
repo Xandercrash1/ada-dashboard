@@ -820,6 +820,12 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
       try { d = load(user); } catch (e) { results.push({ username: user, ok: false }); continue; }
       // The opt-in rule: the caller may always log for themselves; anyone else only after turning it on.
       if (user !== caller && d.settings.householdLog !== true) { results.push({ username: user, ok: false }); continue; }
+      // A double tap or a retry: the same dish, meal, date and logger within the last 2 minutes is not logged twice.
+      const nowMs = clock().getTime();
+      if (d.entries.some((e) => e.source === 'kitchen' && e.date === date && e.meal === m && e.loggedBy === caller
+        && String(e.name).toLowerCase() === dish.toLowerCase() && Math.abs(nowMs - Date.parse(e.at)) < 120000)) {
+        results.push({ username: user, ok: true, duplicate: true }); continue;
+      }
       if (d.entries.length >= MAX_ENTRIES) { results.push({ username: user, ok: false }); continue; }
       d.entries.push({ id: newId(), date, meal: m, name: dish, servings, serving: sv, per: { ...cleanPerServing }, source: 'kitchen', note: `logged by ${label} from Kitchen`, loggedBy: caller, at: clock().toISOString() });
       if (d.foods.length < MAX_FOODS && !d.foods.some((f) => String(f.name).toLowerCase() === dish.toLowerCase())) d.foods.push({ id: newId(), name: dish, serving: sv, per: { ...cleanPerServing }, source: 'kitchen' });
