@@ -77,6 +77,17 @@ test('a half-finished earlier run is completed without a second manifest entry',
   assert.strictEqual((fs.readFileSync(path.join(s.pendingDir, '_Manifest.md'), 'utf8').match(/page new-tv 2026-11-27/g) || []).length, 1);
 });
 
+test('removePage (used by DELETE /api/pages/:id) leaves no history or images for the next owner of the id', () => {
+  const s = setup();
+  const { removePage } = require('./page-cleanup');
+  const r = removePage({ id: 'new-tv' }, { dataDir: s.dataDir, pendingDir: s.pendingDir, date: '2026-12-24 10-00-00', reason: 'page deleted by its owner.' });
+  assert.ok(!fs.existsSync(path.join(s.dataDir, 'history', 'new-tv')));
+  assert.ok(!fs.existsSync(path.join(s.dataDir, 'media', 'page-new-tv')));
+  assert.ok(!fs.existsSync(path.join(s.dataDir, 'pages', 'new-tv.json')));
+  assert.ok(fs.existsSync(path.join(s.pendingDir, r.folder, 'history', '1700000000000.json')));
+  assert.match(fs.readFileSync(path.join(s.pendingDir, '_Manifest.md'), 'utf8'), /page deleted by its owner\./);
+});
+
 test('removeWhenDone validation (PATCH rule)', () => {
   assert.deepStrictEqual(validateIds(['task-1', 'task_2', 'task-1']).ids, ['task-1', 'task_2']);
   for (const bad of [[], 'task-1', null, ['../x'], ['a b'], [1], Array.from({ length: 11 }, (_, i) => 't' + i), ['x'.repeat(65)]]) {

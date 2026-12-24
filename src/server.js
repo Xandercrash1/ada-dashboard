@@ -1920,15 +1920,16 @@ app.delete('/api/pages/:id', (req, res) => {
   let pages = readPagesRegistry();
   if (!pages.some(p => p.id === id)) return res.status(404).json({ error: 'Page not found' });
   
+  const entry = pages.find(p => p.id === id);
+  // Move the doc, history and images to Trash Pending first, so the next owner of this id starts empty.
+  try {
+    require('./page-cleanup').removePage(entry, { dataDir: DATA_DIR, pendingDir: require('./trash-pending').defaultDirs().pendingDir, date: new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-'), reason: 'page deleted by its owner.' });
+  } catch (e) {
+    return res.status(500).json({ error: 'Could not remove the page files' });
+  }
   pages = pages.filter(p => p.id !== id);
   writePagesRegistry(pages);
-  
-  const docPath = getPageDocPath(id);
-  if (fs.existsSync(docPath)) {
-    // Optionally delete the JSON file, or just leave it orphaned. We'll delete it to be clean.
-    fs.unlinkSync(docPath);
-  }
-  
+
   res.json({ success: true });
 });
 

@@ -33,7 +33,7 @@ function move(src, dest) {
   }
 }
 
-function removePage(page, { dataDir, pendingDir, date }) {
+function removePage(page, { dataDir, pendingDir, date, reason }) {
   const id = page.id;
   if (!PAGE_ID_RE.test(id) || id === 'home' || id === 'server' || id === 'todo') throw new Error(`page-cleanup: refusing id "${id}"`);
   const folder = `page ${id} ${date}`;
@@ -53,7 +53,7 @@ function removePage(page, { dataDir, pendingDir, date }) {
   if (!text.includes(`\`${folder}\``)) {
     const ids = (page.removeWhenDone || []).join(', ');
     const lines = [
-      `- **\`${folder}\`** — page removed automatically: all its tasks done (${ids}).`,
+      `- **\`${folder}\`** — ${reason || `page removed automatically: all its tasks done (${ids}).`}`,
       `  Original: registry entry in data/pages.json (saved here as registry-entry.json), ${parts.map((x) => x[2]).join(', ')}.`,
       `  To restore: put registry-entry.json back into the array in data/pages.json (drop its removeWhenDone, or the same tasks would remove it again), move ${id}.json to data/pages/, history/ to data/history/${id}/ and page-${id}-images/ to data/media/page-${id}/.`,
     ];
@@ -90,4 +90,4 @@ function rule({ dataDir, pendingDir, log = console.log, today = () => require('.
   };
 }
 
-module.exports = { rule, validateIds };
+module.exports = { rule, validateIds, removePage };
