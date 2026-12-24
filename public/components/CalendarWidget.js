@@ -2,6 +2,27 @@ import { cls } from './esc.js';
 // CalendarWidget.js — <ada-calendar> : live agenda from /api/agenda
 // (Google-Calendar ICS feeds + local data/calendar.json events, merged
 // server-side; fb-1788188240701). Renders the next 7 days in Eastern time.
+// Group events by Eastern day. An event that began before today and is still running is listed
+// under today; one that spans days gets `until` (weekday it ends); a timed event already over is `ended`.
+function agendaGroups(events, nowMs, TZ) {
+  const keyOf = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });
+  const todayKey = keyOf(nowMs);
+  const groups = new Map();
+  for (const ev of events) {
+    const startMs = Date.parse(ev.startsAt);
+    const endMs = Date.parse(ev.endsAt) || startMs;
+    const startKey = keyOf(startMs);
+    const lastKey = keyOf(endMs > startMs ? endMs - 1 : startMs);   // an end at midnight belongs to the day before
+    const multi = lastKey > startKey;
+    const item = { ev, ended: !ev.allDay && endMs < nowMs, until: multi ? new Date(endMs - 1).toLocaleDateString('en-US', { timeZone: TZ, weekday: 'short' }) : '' };
+    if (multi) item.ended = endMs < nowMs;
+    const key = startKey < todayKey && lastKey >= todayKey ? todayKey : startKey;
+    if (!groups.has(key)) groups.set(key, { date: key === startKey ? new Date(startMs) : new Date(nowMs), items: [] });
+    groups.get(key).items.push(item);
+  }
+  return groups;
+}
+
 class AdaCalendar extends HTMLElement {
   constructor() {
     super();
@@ -75,13 +96,7 @@ class AdaCalendar extends HTMLElement {
     // Group by Eastern calendar day; multi-day events land on their start day.
     const todayKey = new Date().toLocaleDateString('en-CA', { timeZone: TZ });
     const tomorrowKey = new Date(Date.now() + 86400000).toLocaleDateString('en-CA', { timeZone: TZ });
-    const groups = new Map();
-    for (const ev of events) {
-      const d = new Date(ev.startsAt);
-      const key = d.toLocaleDateString('en-CA', { timeZone: TZ });
-      if (!groups.has(key)) groups.set(key, { date: d, items: [] });
-      groups.get(key).items.push(ev);
-    }
+    const groups = agendaGroups(events, Date.now(), TZ);
 
     let html = `
       <div class="${bgClass} rounded-2xl p-4 flex flex-col h-full overflow-hidden relative group transition-all duration-300">
@@ -115,16 +130,17 @@ class AdaCalendar extends HTMLElement {
         html += `<div>
           <div class="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">${this.dayLabel(group.date, todayKey, tomorrowKey)}</div>
           <div class="space-y-1.5">`;
-        for (const ev of group.items) {
+        for (const { ev, ended, until } of group.items) {
           const time = ev.allDay ? 'All day'
             : new Date(ev.startsAt).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
           const dot = ev.source === 'local' ? 'bg-emerald-400' : `bg-${accent}-400`;
           html += `
-            <div class="flex items-start gap-2.5 p-1.5 rounded-lg hover:bg-white/5 transition-colors" title="${this.esc(ev.calendar)}">
+            <div class="flex items-start gap-2.5 p-1.5 rounded-lg hover:bg-white/5 transition-colors${ended ? ' opacity-40' : ''}" title="${this.esc(ev.calendar)}">
               <span class="w-1.5 h-1.5 rounded-full ${dot} mt-1.5 flex-shrink-0"></span>
               <div class="min-w-[4.2rem] text-[11px] font-bold dark:text-white text-gray-900 pt-0.5">${time}</div>
               <div class="flex-1 min-w-0">
                 <div class="text-xs font-semibold dark:text-gray-200 text-gray-800 truncate">${this.esc(ev.title)}</div>
+                ${until ? `<div class="text-[10px] text-gray-500 truncate">until ${this.esc(until)}</div>` : ''}
                 ${ev.location ? `<div class="text-[10px] text-gray-500 truncate mt-0.5"><i class="fa-solid fa-location-dot mr-1"></i>${this.esc(ev.location)}</div>` : ''}
               </div>
             </div>`;
