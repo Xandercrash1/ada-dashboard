@@ -143,17 +143,21 @@ function verifyToken(token, secret) {
 // ---------------------------------------------------------------------
 
 const COOKIE_NAME = 'ada_session';
+// fb-1798094977148: over TLS the session cookie is __Host- prefixed (Secure, Path=/, no Domain, so a
+// sibling subdomain can't set or shadow it). The old name is still accepted for one release, then cleared.
+const COOKIE_NAME_TLS = '__Host-ada_session';
 
 function parseCookies(req) {
   const header = req.headers.cookie;
-  const out = {};
+  const out = Object.create(null);
   if (!header) return out;
   header.split(';').forEach(pair => {
     const idx = pair.indexOf('=');
     if (idx === -1) return;
     const key = pair.slice(0, idx).trim();
     const val = pair.slice(idx + 1).trim();
-    if (key) out[key] = decodeURIComponent(val);
+    if (!key || Object.prototype.hasOwnProperty.call(out, key)) return;   // first occurrence wins
+    try { out[key] = decodeURIComponent(val); } catch (e) { /* bad escape: skip this value */ }
   });
   return out;
 }
@@ -168,31 +172,34 @@ function isRequestOverTLS(req) {
 }
 
 function buildCookieHeader(token, req) {
+  const tls = isRequestOverTLS(req);
   const parts = [
-    `${COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${tls ? COOKIE_NAME_TLS : COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Strict',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
-  if (isRequestOverTLS(req)) {
-    parts.push('Secure');
-  }
+  if (tls) parts.push('Secure');
   return parts.join('; ');
 }
 
-function buildClearCookieHeader(req) {
-  const parts = [
-    `${COOKIE_NAME}=`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Strict',
-    'Max-Age=0',
-  ];
-  if (isRequestOverTLS(req)) {
-    parts.push('Secure');
-  }
+function clearCookie(name, tls) {
+  const parts = [`${name}=`, 'Path=/', 'HttpOnly', 'SameSite=Strict', 'Max-Age=0'];
+  if (tls) parts.push('Secure');
   return parts.join('; ');
+}
+
+// Returns an array of Set-Cookie values: over TLS both the new and the old name are cleared.
+function buildClearCookieHeader(req) {
+  const tls = isRequestOverTLS(req);
+  return tls ? [clearCookie(COOKIE_NAME_TLS, true), clearCookie(COOKIE_NAME, true)] : [clearCookie(COOKIE_NAME, false)];
+}
+
+// Session tokens a request carries, preferred name first. The old name is the one-release fallback.
+function sessionTokens(req) {
+  const c = parseCookies(req);
+  return [c[COOKIE_NAME_TLS], c[COOKIE_NAME]].filter(Boolean);
 }
 
 // ---------------------------------------------------------------------
@@ -431,9 +438,8 @@ function makeRequireAuth(getSecret, exempt, users, revoked, localTrust) {
       }
     }
 
-    const cookies = parseCookies(req);
-    const token = cookies[COOKIE_NAME];
-    let session = token ? verifyToken(token, getSecret()) : null;
+    let session = null;
+    for (const token of sessionTokens(req)) { session = verifyToken(token, getSecret()); if (session) break; }
     if (session && revoked && revoked.has(session.sid)) session = null;   // logged out
     if (!session) {
       // Distinguish API calls (JSON 401) from page loads (redirect to /login)
@@ -793,16 +799,18 @@ function mountAuth(app, options = {}) {
     accountLimiter.recordSuccess(acct);
     const now = Date.now();
     const token = signToken({ iat: now, exp: now + SESSION_TTL_MS, u: user.username, pv: user.pv || 0, sid: b64url(crypto.randomBytes(12)) }, getSecret());
-    res.setHeader('Set-Cookie', [buildCookieHeader(token, req), buildTrustedCookieHeader(makeTrustedToken(user.username, user.pv || 0, getSecret(), now), req)]);
+    // Over TLS also clear the old-name cookie so only the __Host- one remains.
+    res.setHeader('Set-Cookie', [buildCookieHeader(token, req), ...(isRequestOverTLS(req) ? [clearCookie(COOKIE_NAME, true)] : []), buildTrustedCookieHeader(makeTrustedToken(user.username, user.pv || 0, getSecret(), now), req)]);
     res.json({ ok: true });
   });
 
   // POST /api/logout — end the session on the server (2026-11-09), then clear the cookie.
   // Tokens are stateless, so a copied cookie used to keep working until it expired.
   app.post('/api/logout', (req, res) => {
-    const token = parseCookies(req)[COOKIE_NAME];
-    const session = token ? verifyToken(token, getSecret()) : null;
-    if (session && session.sid) revoked.add(session.sid, session.exp);
+    for (const token of sessionTokens(req)) {
+      const session = verifyToken(token, getSecret());
+      if (session && session.sid) revoked.add(session.sid, session.exp);
+    }
     res.setHeader('Set-Cookie', buildClearCookieHeader(req));
     res.json({ ok: true });
   });
@@ -873,6 +881,7 @@ module.exports = { loginUrl,
   isTrustProxyConfigured,
   getClientIp,
   COOKIE_NAME,
+  COOKIE_NAME_TLS,
   SESSION_TTL_MS,
   ROLES,
   USERNAME_RE,
