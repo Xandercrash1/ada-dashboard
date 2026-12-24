@@ -136,6 +136,36 @@ test('list names that match Object.prototype members are refused, not a 500', as
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('only an entry\'s author or the project owner can change or delete it, and __proto__ is dropped', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'up-'));
+  const mod = require('./user-projects').create({ dataDir: dir, run: async () => '' });
+  const routes = {};
+  const app = {}; ['get', 'post', 'patch', 'delete'].forEach((m) => { app[m] = (u, f) => { routes[`${m} ${u}`] = f; }; });
+  let who = 'alex';
+  mod.mount(app, { ownerName: () => who, isAdminReq: (req) => req.user.role === 'admin' });
+  const call = async (key, params, body) => {
+    let out; const res = { status(c) { this.code = c; return this; }, json(b) { out = { code: this.code || 200, body: b }; return out; } };
+    await routes[key]({ params, body, query: {}, user: { username: who, role: who === 'alex' ? 'admin' : '303' } }, res);
+    return out;
+  };
+  const p = (await call('post /api/user-projects', {}, { name: 'P', kind: 'splash' })).body;
+  await call('patch /api/user-projects/:id', { id: p.id }, { sharedWith: ['@303'] });
+  who = 'bea';
+  const E = 'post /api/user-projects/:id/data/:list';
+  const mine = (await call(E, { id: p.id, list: 'notes' }, JSON.parse('{"a":1,"__proto__":{"x":1}}'))).body;
+  assert.strictEqual(Object.getPrototypeOf(mine).x, undefined);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(mine, '__proto__'), false);
+  who = 'cal';
+  const ids = { id: p.id, list: 'notes', entry: mine.id };
+  assert.strictEqual((await call('delete /api/user-projects/:id/data/:list/:entry', ids)).code, 403);
+  assert.strictEqual((await call('patch /api/user-projects/:id/data/:list/:entry', ids, { a: 2 })).code, 403);
+  who = 'bea';
+  assert.strictEqual((await call('patch /api/user-projects/:id/data/:list/:entry', ids, { a: 3 })).code, 200);
+  who = 'alex';
+  assert.strictEqual((await call('delete /api/user-projects/:id/data/:list/:entry', ids)).code, 200);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('non-admins get 3 site builds a day, a failed build is handed back, admins have no limit', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'up-'));
   let fail = false;

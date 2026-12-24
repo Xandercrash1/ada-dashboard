@@ -432,10 +432,11 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       if (!/^[A-Za-z0-9_-]{1,60}$/.test(n) || n in Object.prototype || n === 'prototype') { res.status(400).json({ error: 'That list name can\'t be used.' }); return null; }
       return n;
     };
+    const canEditEntry = (req, p, entry) => { const who = ownerName(req); return p.owner === who || entry.by === who; };
     const cleanEntry = (v) => {
       if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
       const out = { ...v };
-      ['id', 'at', 'by'].forEach((k) => delete out[k]);
+      ['id', 'at', 'by', '__proto__', 'constructor', 'prototype'].forEach((k) => delete out[k]);
       return Buffer.byteLength(JSON.stringify(out)) > MAX_ENTRY_BYTES ? null : out;
     };
 
@@ -467,6 +468,7 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       const lists = readLists(p.id);
       const cur = (lists[n] || []).find((e) => e.id === req.params.entry);
       if (!cur) return res.status(404).json({ error: 'That entry is gone.' });
+      if (!canEditEntry(req, p, cur)) return res.status(403).json({ error: 'Only the person who added this can change it.' });
       if (!value || Buffer.byteLength(JSON.stringify({ ...cur, ...value })) > MAX_ENTRY_BYTES) return res.status(400).json({ error: 'That entry is too large.' });
       Object.assign(cur, value);
       writeLists(p.id, lists);
@@ -477,6 +479,8 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       const n = p && listName(req, res);
       if (!n) return;
       const lists = readLists(p.id);
+      const target = (lists[n] || []).find((e) => e.id === req.params.entry);
+      if (target && !canEditEntry(req, p, target)) return res.status(403).json({ error: 'Only the person who added this can remove it.' });
       lists[n] = (lists[n] || []).filter((e) => e.id !== req.params.entry);
       writeLists(p.id, lists);
       res.json({ ok: true });
