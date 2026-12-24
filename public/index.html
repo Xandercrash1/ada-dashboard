@@ -261,6 +261,15 @@
       body.pb-24 { padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
       main.py-4 { padding-top: calc(1rem + env(safe-area-inset-top, 0px)); }
       #dynamic-bubbles-container { bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
+      #mobile-nav { padding-right: 28px; } /* last tab scrolls clear of the edge fade */
+    }
+    /* Short landscape phones: shrink the nav and the space reserved for it. */
+    @media (max-width: 767.98px) and (max-height: 480px) and (orientation: landscape) {
+      #mobile-nav { padding-top: 0.25rem; padding-bottom: calc(0.25rem + env(safe-area-inset-bottom, 0px)); }
+      #mobile-nav-fade { height: 2.75rem; }
+      body.pb-24 { padding-bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)); }
+      #dynamic-bubbles-container { bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)); }
+      .ntf-panel { max-height: 60dvh; }
     }
   </style>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400..900&family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap" rel="stylesheet">
