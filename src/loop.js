@@ -214,7 +214,7 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
       let task;
       store.withLock(() => {
         const tasks = upsertAutoTask(store.readTasks(), KIND, tk.id, {
-          type: 'scheduled', name: `Deploy: ${tk.title} (tested)`.slice(0, 200), project: 'AI Server', dueDate: engine.todayString(),
+          type: 'scheduled', name: `Deploy: ${tk.title} (tested)`.slice(0, 200), project: 'AI Server', priority: 'Medium', dueDate: engine.todayString(),
           notes: `Ticket ${tk.id}. Checking this off asks "Are you sure?", then deploys it: staging, tests, push, promote, live checks, automatic rollback.\n\n${String(summary || '').slice(0, 3000)}`,
           tags: [], owner: 'alex', sharedWith: [],
         }, { source: `automation:${RULE}`, now: new Date() });

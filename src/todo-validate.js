@@ -73,7 +73,7 @@ function normalizeTask(raw, existing) {
   const project = typeof pick('project', '') === 'string' ? pick('project', '').trim() : '';
   if (!project) errors.push('project is required and must be a non-empty string');
 
-  const priority = pick('priority', 'Low');
+  const priority = pick('priority', 'Low') ?? 'Low';   // a stored null (auto-created Deploy tasks) counts as Low
   if (typeof priority !== 'string' || !priority) errors.push('priority must be a non-empty string');
   else if (isNewValue('priority') && !VALID_PRIORITIES.includes(priority)) {
     errors.push(`priority must be one of ${VALID_PRIORITIES.join(', ')} (got ${JSON.stringify(priority)})`);

@@ -56,6 +56,13 @@ test('a task stored or sent with several computers in `device` can be edited', (
   assert.ok(normalizeTask({ device: 'mac,toaster' }, ex).errors);
 });
 
+test('a task stored with priority null accepts a notes-only edit', () => {
+  const ex = { id: 'task-2', type: 'scheduled', name: 'Deploy: x (tested)', project: 'AI Server', priority: null, notes: 'a', dueDate: '2026-12-24' };
+  const r = normalizeTask({ notes: 'changed' }, ex);
+  assert.ok(r.task, JSON.stringify(r.errors));
+  assert.strictEqual(r.task.priority, 'Low');
+});
+
 test('stored legacy values do not block unrelated edits', () => {
   const ex = { id: 'task-1', type: 'scheduled', name: 'n', project: 'P', priority: 'high', notes: 'by 8pm', dueDate: '2026-12-08', dueTime: '8pm' };
   const r = normalizeTask({ notes: 'changed' }, ex);
