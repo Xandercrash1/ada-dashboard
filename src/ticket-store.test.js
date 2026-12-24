@@ -242,3 +242,23 @@ test('a stale "Ticket:" task ticked after Alex already answered does not close t
   const tk = w.tickets.read().find((t) => t.id === item.id);
   assert.strictEqual(tk.status, 'new'); assert.strictEqual(tk.stage, 'approved'); assert.ok(!/checked off its task/.test(tk.notes || ''));
 });
+
+test('a purged won\'t-do ticket leaves a tombstone: the same key is counted, never raised as new (fb-1798097687883)', () => {
+  const dir = tmp(); const s = T.open(dir);
+  const a = s.create({ type: 'idea', title: 'Loop idea', dedupeKey: 'loop:idea-1' }).item;
+  s.update(a.id, { status: 'wont-do' });
+  const d = s.create({ type: 'idea', title: 'Done one', dedupeKey: 'loop:idea-2' }).item; s.update(d.id, { status: 'done' });
+  // what the server's 30-day purge does: take them out of feedback.json, then record the tombstones
+  const purged = s.read().filter((i) => i.status === 'wont-do' || i.status === 'done');
+  s.mutate((items) => { items.splice(0, items.length); }); s.addTombstones(purged);
+  assert.deepStrictEqual(s.read(), [], 'tombstones are not tickets: no list or card sees them');
+  const tomb = JSON.parse(fs.readFileSync(path.join(dir, 'feedback-tombstones.json'), 'utf8'));
+  assert.deepStrictEqual(tomb.map((t) => t.dedupeKey), ['loop:idea-1'], 'only won\'t-do ones with a key');
+  assert.strictEqual(tomb[0].purged, true);
+  const again = s.create({ type: 'idea', title: 'Loop idea', body: 'back', dedupeKey: 'loop:idea-1' });
+  assert.strictEqual(again.outcome, 'updated'); assert.strictEqual(again.item.status, 'wont-do');
+  assert.deepStrictEqual(s.read(), [], 'no new ticket');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'feedback-tombstones.json'), 'utf8'))[0].repeats, 2);
+  assert.strictEqual(s.create({ type: 'idea', title: 'Done one', dedupeKey: 'loop:idea-2' }).outcome, 'created', 'a purged done ticket behaves as before');
+  assert.strictEqual(s.create({ type: 'idea', title: 'Other', dedupeKey: 'loop:other' }).outcome, 'created');
+});

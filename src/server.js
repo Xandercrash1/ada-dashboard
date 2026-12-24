@@ -4340,6 +4340,7 @@ function purgeArchivedFeedback() {
     const purgedAt = new Date(nowMs).toISOString();
     fs.appendFileSync(FEEDBACK_PURGED_FILE, purge.map(i => JSON.stringify({ ...i, purgedAt })).join('\n') + '\n');
     items.splice(0, items.length, ...keep);
+    tickets.addTombstones(purge);   // won't-do ones leave a stub so the same dedupeKey isn't raised again as new
     console.log(`[feedback] purged ${purge.length} archived ticket(s) older than 30 days (recorded in feedback-purged.jsonl)`);
     return purge.length;
     });

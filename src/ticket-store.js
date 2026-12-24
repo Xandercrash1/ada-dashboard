@@ -74,6 +74,17 @@ function build(dataDir) {
     const tmp = `${FILE}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(items, null, 2)); fs.renameSync(tmp, FILE);
   }
+  // Won't-do tickets the 30-day purge removed leave a small stub here (not in feedback.json, so no list or card shows it),
+  // so the same dedupeKey is still "decided against" and create() doesn't raise it again as new (fb-1798097687883).
+  const TOMB = path.join(dataDir, 'feedback-tombstones.json');
+  function readTombs() { try { const v = JSON.parse(fs.readFileSync(TOMB, 'utf8')); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function writeTombs(list) { const tmp = `${TOMB}.${process.pid}.${Date.now()}.tmp`; fs.writeFileSync(tmp, JSON.stringify(list, null, 2)); fs.renameSync(tmp, TOMB); }
+  function addTombstones(purged) {   // call with the closed tickets just purged; only won't-do ones with a dedupeKey are kept
+    const fresh = purged.filter((i) => i.status === 'wont-do' && i.dedupeKey)
+      .map((i) => ({ id: i.id, dedupeKey: i.dedupeKey, status: i.status, ...(i.stage ? { stage: i.stage } : {}), processedAt: i.processedAt || null, purged: true }));
+    if (!fresh.length) return 0;
+    return withLock(() => { const list = readTombs().filter((t) => !fresh.some((f) => f.dedupeKey === t.dedupeKey)); writeTombs(list.concat(fresh)); return fresh.length; });
+  }
   function mutate(fn) {
     return withLock(() => {
       const items = read();
@@ -145,6 +156,12 @@ function build(dataDir) {
         if (STAGES.includes(f.stage)) same.stage = f.stage;   // a re-raised proposal goes back on the card   // the old task, stage and session belonged to the last round; the sync makes a new task if needed
         return { item: same, outcome: 'reopened' };
       }
+      const tomb = key ? readTombs().find((t) => t.dedupeKey === key) : null;
+      if (tomb) {   // purged won't-do: counted, never raised again
+        tomb.repeats = (tomb.repeats || 1) + 1; tomb.lastSeenAt = now;
+        writeTombs(readTombs().map((t) => (t.dedupeKey === key ? tomb : t)));
+        return { item: { ...tomb }, outcome: 'updated' };
+      }
       const item = { id: newId(items), type: f.type, title, body: typeof f.body === 'string' ? clip(f.body, MAX_BODY) : '', status: 'new',
         createdAt: now, updatedAt: now, processedAt: null, processedBy: f.processedBy || null, notes: f.notes ? clipTail(String(f.notes), MAX_NOTES) : null,
         ...(STAGES.includes(f.stage) ? { stage: f.stage } : {}), ...(KINDS.includes(f.kind) ? { kind: f.kind } : {}), ...(f.source ? { source: String(f.source).slice(0, 40) } : {}),
@@ -181,7 +198,7 @@ function build(dataDir) {
   }
 
   const exists = () => fs.existsSync(FILE);
-  return { FILE, LOCK, exists, read, withLock, mutate, create, update, resolve, remove, applyUpdate, isClosed };
+  return { FILE, LOCK, exists, read, withLock, mutate, create, update, resolve, remove, applyUpdate, isClosed, addTombstones };
 }
 
 const { DEVICES } = require('./item-devices');
