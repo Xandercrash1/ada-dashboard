@@ -31,6 +31,19 @@ test('corrupt main file falls back to .bak and next update repairs it', () => {
   assert.strictEqual(fixed.version, before.version + 1);
 });
 
+test('read flags a backup-copy load and an update heals it', () => {
+  const root = tmpRoot();
+  const d = createDash(root);
+  d.init('demo', 'test');
+  d.log('demo', 'test', 'second write');
+  const f = path.join(root, 'demo.json');
+  fs.writeFileSync(f, '{"version": 2, "main": {');
+  assert.strictEqual(d.read('demo')._recovered, true);
+  d.log('demo', 'test', 'third write');
+  assert.strictEqual(d.read('demo')._recovered, undefined);
+  assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8'))._recovered, undefined);
+});
+
 test('corrupt file with no backup gives a clear error naming the project', () => {
   const root = tmpRoot();
   const d = createDash(root);
