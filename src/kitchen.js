@@ -266,7 +266,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     return {
       version: VERSION, today: t, weekStart: monday,
       items, recipes: d.recipes,
-      plan: d.plan.filter((p) => p.date >= R.addDays(monday, -7) && p.date <= R.addDays(monday, 20)).sort((a, b) => a.date.localeCompare(b.date) || MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal)),
+      plan: d.plan.filter((p) => p.date >= R.addDays(monday, -7) && p.date <= R.addDays(monday, 20)).map(({ loggedAs, ...p }) => ({ ...p, logged: !!(loggedAs && loggedAs.by && loggedAs.by.length) })).sort((a, b) => a.date.localeCompare(b.date) || MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal)),
       alerts: { expired: R.expiredItems(items, t), soon: items.filter((i) => ['today', 'soon'].includes(i.status)), low: items.filter((i) => i.low) },
       shopping: shopping(d, t),
       keep: Object.fromEntries((d.restock || []).filter((e) => e.keep != null).map((e) => [e.key, { keep: e.keep, unit: e.unit }])),
@@ -519,6 +519,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       const r = req.query.recipeId ? d.recipes.find((x) => x.id === req.query.recipeId) : p && p.recipeId ? d.recipes.find((x) => x.id === p.recipeId) : null;
       const t = today();
       res.json({ available: !!household, people, defaults: (d.eaters || {})[req.kWho] || {}, meal: p ? p.meal : mealNow(), date: p && p.date <= t && p.date >= R.addDays(t, -7) ? p.date : t, today: t,
+        logged: p && p.loggedAs && Array.isArray(p.loggedAs.by) ? p.loggedAs.by.filter((u) => people.some((x) => x.username === u)) : [],
         dish: r ? r.name : p ? p.title : null, per: r ? r.per || null : null, servings: r ? r.servings : null });
     }));
     router.put('/eaters/defaults', guard((req, res, user) => {
@@ -544,11 +545,17 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       // Only people the picker would show: yourself, or opted-in members of your household. Anyone else is refused here, before nutrition.js is asked.
       const allowed = new Map(eatersFor(req).map((x) => [x.username, x]));
       const want = b.eaters.slice(0, 20).map((x) => ({ username: String((x && x.username) || '').toLowerCase(), servings: x && x.servings === undefined ? 1 : x && x.servings }));
-      const asked = want.filter((x) => allowed.has(x.username));
+      // A planned meal remembers who it was already logged for; a repeat for the same person is skipped.
+      const done = new Set(p && p.loggedAs && Array.isArray(p.loggedAs.by) ? p.loggedAs.by : []);
+      const seen = new Set();
+      const asked = want.filter((x) => allowed.has(x.username) && !done.has(x.username) && !seen.has(x.username) && seen.add(x.username));
       const results = asked.length ? household.log({ by: req.kWho, byName: allowed.get(req.kWho).name, eaters: asked, name: dish, serving: '1 serving', per, date, meal }) : [];
       const okSet = new Set(results.filter((x) => x.ok).map((x) => x.username));
+      if (p && okSet.size) p.loggedAs = { date, meal, by: [...new Set([...done, ...okSet])] };
       const nameOf = (u) => (allowed.get(u) || { name: titleCase(u) }).name;
-      const out = want.map((x) => ({ username: x.username, name: nameOf(x.username), ok: okSet.has(x.username) }));
+      const out = want.map((x) => (allowed.has(x.username) && done.has(x.username)
+        ? { username: x.username, name: nameOf(x.username), ok: false, already: true }
+        : { username: x.username, name: nameOf(x.username), ok: okSet.has(x.username) }));
       if (typed && r) r.per = typed;
       if (b.saveDefault === true) { d.eaters = d.eaters || {}; d.eaters[req.kWho] = { ...(d.eaters[req.kWho] || {}), [meal]: asked.map((x) => x.username) }; }
       if (okSet.size) note(d, req.kWho, `Logged ${dish} (${meal}) to ${okSet.size} food log${okSet.size > 1 ? 's' : ''}`);

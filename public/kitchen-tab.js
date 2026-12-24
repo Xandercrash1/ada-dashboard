@@ -56,7 +56,7 @@
       <ul class="divide-y divide-black/5 dark:divide-white/10">${days.map((d) => `<li class="py-2 ${d === v.today ? 'bg-indigo-500/5 -mx-2 px-2 rounded-lg' : ''}">
         <div class="flex items-center justify-between gap-2"><span class="text-sm font-semibold ${d === v.today ? 'text-indigo-500' : ''}">${d === v.today ? 'Today' : dayName(d)}</span>
         <button class="text-xs text-indigo-500 font-semibold min-h-[36px] px-2" data-act="plan-open" data-date="${d}"><i class="fa-solid fa-plus"></i> Add</button></div>
-        ${byDay(d).map((p) => `<div class="flex items-center justify-between gap-2 mt-1"><span class="text-sm min-w-0"><span class="text-xs uppercase text-gray-400 mr-1">${esc(p.meal)}</span>${p.cooked ? '<s class="text-gray-400">' + esc(p.title) + '</s> <i class="fa-solid fa-check text-emerald-500"></i>' : esc(p.title)}</span>
+        ${byDay(d).map((p) => `<div class="flex items-center justify-between gap-2 mt-1"><span class="text-sm min-w-0"><span class="text-xs uppercase text-gray-400 mr-1">${esc(p.meal)}</span>${p.cooked ? '<s class="text-gray-400">' + esc(p.title) + '</s> <i class="fa-solid fa-check text-emerald-500"></i>' : esc(p.title)}${p.logged ? ' <span class="text-[10px] rounded-full bg-emerald-100 text-emerald-700 px-1.5 py-0.5">Logged</span>' : ''}</span>
           <span class="flex gap-1 shrink-0">${!p.cooked && p.recipeId ? `<button class="${btn} bg-emerald-600 text-white !min-h-[36px] !px-3" data-act="cook" data-id="${p.recipeId}" data-plan="${p.id}"><i class="fa-solid fa-fire-burner"></i> Cook</button>` : ''}${(p.cooked || !p.recipeId) && p.date <= v.today && p.date >= addDays(v.today, -7) ? `<button class="${ghost} !min-h-[36px] !px-3" data-act="log" data-id="${p.id}" data-recipe="${p.recipeId || ''}">Log</button>` : ''}<button class="min-h-[36px] px-2 text-gray-400" aria-label="Remove from plan" data-act="plan-del" data-id="${p.id}"><i class="fa-solid fa-xmark"></i></button></span></div>`).join('')}
         ${S.planOpen === d ? planForm(d) : ''}</li>`).join('')}</ul></div>`);
     // shopping list
@@ -206,6 +206,7 @@
     return `<div class="fixed inset-0 z-[1100] bg-black/60 flex items-end md:items-center justify-center" data-act="eat-close-bg"><div class="w-full max-w-lg max-h-[85vh] overflow-y-auto bg-white dark:bg-gray-900 rounded-t-3xl md:rounded-3xl p-5 space-y-3" data-stop="1" role="dialog" aria-modal="true" aria-label="Who ate?">
       <div class="flex items-center justify-between"><h3 class="text-lg font-semibold">Who ate ${esc(e.dish)}?</h3><button class="min-h-[44px] px-3 text-gray-400" data-act="eat-close" aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
       <p class="text-xs text-gray-500">Adds it to each person's own food log in Nutrition. You won't see their logs.${e.recipeServings ? ` The recipe serves ${e.recipeServings}.` : ''}</p>
+      ${(e.logged || []).length ? `<p class="text-xs text-emerald-600">Already logged for ${esc(e.people.filter((p) => e.logged.includes(p.username)).map((p) => p.name).join(', '))}. They will be skipped.</p>` : ''}
       <div class="divide-y divide-black/5 dark:divide-white/10">${people}</div>${others}
       <div class="grid grid-cols-2 gap-2"><select data-eat-meal="1" class="${input}" aria-label="Meal">${MEALS.map(([k, nm]) => `<option value="${k}" ${k === e.meal ? 'selected' : ''}>${nm}</option>`).join('')}</select><input type="date" data-eat-date="1" value="${esc(e.date)}" min="${esc(addDays(e.today, -7))}" max="${esc(e.today)}" class="${input}" aria-label="Day"></div>
       <div><div class="text-xs text-gray-500 mb-1">Per serving${e.hadPer ? ' (saved on the recipe)' : e.recipeId ? ' (type once; it is saved on the recipe)' : ' (type the calories)'}</div>
@@ -225,20 +226,22 @@
       const r = await api(`/eaters?${q}`);
       if (!r.available) return;
       const e = { recipeId: recipe ? recipe.id : undefined, planId, dish: r.dish || (recipe && recipe.name),people: r.people, defaults: r.defaults || {}, meal: r.meal, date: r.date, today: r.today, recipeServings: r.servings,
-        per: Object.assign({}, r.per || {}), hadPer: !!r.per, servings: {}, saveDefault: false };
+        per: Object.assign({}, r.per || {}), hadPer: !!r.per, servings: {}, saveDefault: false, logged: r.logged || [] };
       eatTicks(e); S.eat = e; render();
     } catch (err) { flash(err.message, true); }
   }
   async function sendEat() {
     const e = S.eat;
+    if (!e || e.sending) return;
+    e.sending = true;
     const eaters = e.people.filter((p) => e.ticks[p.username]).map((p) => ({ username: p.username, servings: Number(e.servings[p.username] || 1) }));
     const per = {}; PER.forEach(([k]) => { if (e.per[k] !== '' && e.per[k] != null) per[k] = e.per[k]; });
     try {
       const r = await api('/eaten', { method: 'POST', body: { recipeId: e.recipeId, planId: e.planId || undefined, meal: e.meal, date: e.date, eaters, per: Object.keys(per).length ? per : undefined, saveDefault: e.saveDefault } });
       S.v = r.state; S.eat = null;
-      const ok = r.results.filter((x) => x.ok).map((x) => x.name), no = r.results.filter((x) => !x.ok).map((x) => x.name);
-      flash(`${ok.length ? `Logged ${r.dish} for ${ok.join(', ')}.` : 'Nothing was logged.'}${no.length ? ` Couldn't log for ${no.join(', ')} (not turned on in their Nutrition settings, or their log couldn't take it).` : ''}`, !ok.length);
-    } catch (err) { flash(err.message, true); }
+      const ok = r.results.filter((x) => x.ok).map((x) => x.name), dup = r.results.filter((x) => x.already).map((x) => x.name), no = r.results.filter((x) => !x.ok && !x.already).map((x) => x.name);
+      flash(`${ok.length ? `Logged ${r.dish} for ${ok.join(', ')}.` : dup.length && !no.length ? 'Already logged.' : 'Nothing was logged.'}${ok.length && dup.length ? ` Already logged for ${dup.join(', ')}.` : ''}${no.length ? ` Couldn't log for ${no.join(', ')} (not turned on in their Nutrition settings, or their log couldn't take it).` : ''}`, !ok.length);
+    } catch (err) { e.sending = false; flash(err.message, true); }
   }
 
   // ---------- render + events
