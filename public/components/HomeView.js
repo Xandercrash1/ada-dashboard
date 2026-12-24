@@ -795,18 +795,32 @@ class HomeView extends HTMLElement {
     box.disabled = true;
     this.doneIds.add(task.id);
     this.drawSummary();
-    let ok = false;
+    let ok = false, cancelled = false, deploying = false;
     const url = `/api/todo/tasks/${encodeURIComponent(task.id)}/complete`;
     try {
       let res = await fetch(url, { method: 'POST' });
       // A loop "Deploy: X (tested)" task deploys when checked off: the server asks for a confirm first.
       if (res.status === 409) {
         const d = await res.json().catch(() => ({}));
-        if (d.needsConfirm && confirm(d.error)) res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+        if (d.needsConfirm) {
+          if (await window.adaConfirm({ title: 'Deploy to live', message: d.error, confirmLabel: 'Deploy' })) {
+            res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+            deploying = true;
+            // 404 after a confirm: an earlier tap already completed it, so it is done.
+            if (res.status === 404) { this.loadTasks(); return; }
+          } else cancelled = true;
+        }
       }
       ok = res.ok;
     } catch (e) { /* handled below */ }
-    if (ok) return;
+    if (ok) { if (deploying) this.r.sum.textContent = 'Deploying…'; return; }
+    if (cancelled) {
+      this.doneIds.delete(task.id);
+      box.checked = false;
+      box.disabled = false;
+      this.drawSummary();
+      return;
+    }
     this.doneIds.delete(task.id);
     box.checked = false;
     box.disabled = false;

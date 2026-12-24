@@ -251,7 +251,8 @@ class TodoWidget extends HTMLElement {
     let r = await this.api(`/api/todo/tasks/${encodeURIComponent(id)}/complete`, { method: 'POST' });
     // A loop "Deploy: X (tested)" task deploys when checked off: the server asks for a confirm first.
     if (r.status === 409 && r.data && r.data.needsConfirm) {
-      if (!confirm(r.data.error)) { if (row) { row.style.opacity = '1'; row.style.pointerEvents = ''; } return; }
+      const yes = window.adaConfirm ? await window.adaConfirm({ title: 'Deploy to live', message: r.data.error, confirmLabel: 'Deploy' }) : confirm(r.data.error);
+      if (!yes) { if (row) { row.style.opacity = '1'; row.style.pointerEvents = ''; } return; }
       r = await this.api(`/api/todo/tasks/${encodeURIComponent(id)}/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
     }
     if (!r.ok) {
