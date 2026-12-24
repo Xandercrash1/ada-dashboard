@@ -11,6 +11,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const engine = require('./todo-engine');
 
 const MAX_MESSAGE = 2000;        // characters per message from Alex
 const MAX_TURNS = 20;            // Alex messages per talk
@@ -72,7 +73,7 @@ function buildPrompt(task, messages, today) {
     '<task>',
     `Name: ${oneLine(task.name)}`,
     `Project: ${oneLine(task.project)}`,
-    `Due date: ${task.dueDate || '(none)'}${today ? `  Today: ${today}` : ''}`,
+    `Due date: ${task.dueDate || task.nextDue || '(none)'}${today ? `  Today: ${today}` : ''}`,
     'Notes:', notes.length <= MAX_CONTEXT ? notes : '…' + notes.slice(-MAX_CONTEXT),
     '</task>',
     '',
@@ -130,7 +131,7 @@ function create({ todoStore, tickets, automation, isAdminReq, runModel, dataDir,
     if (!p) return { status: 409, body: { error: 'There is nothing proposed to apply.' } };
     if (typeof b.proposalAt !== 'string' || b.proposalAt !== p.at) return { status: 409, body: { error: 'That proposal has changed. Look at the latest one.' } };
     const nowIso = clock().toISOString();
-    const today = nowIso.slice(0, 10);
+    const today = engine.todayString(clock());
     if (p.next === 'delete' && b.deleteConfirm !== true) return { status: 400, body: { error: 'Deleting needs its own tap.' } };
     let due = null;
     if (p.next === 'reschedule') {
@@ -159,6 +160,7 @@ function create({ todoStore, tickets, automation, isAdminReq, runModel, dataDir,
       if (p.next === 'reschedule') {
         const field = t.type === 'recurring' ? 'nextDue' : t.type === 'scheduled' ? 'dueDate' : null;
         if (!field) { out = { status: 400, body: { error: 'This task has no date to move.' } }; return; }
+        if (field === 'nextDue' && t.endDate && due > t.endDate) { out = { status: 400, body: { error: `That's after this task's end date (${t.endDate}).` } }; return; }
         tasks[idx] = { ...t, [field]: due, updatedAt: nowIso };   // only the date: tags and priority stay
         todoStore.writeTasks(tasks);
       } else if (p.next === 'done') {
@@ -221,7 +223,7 @@ function create({ todoStore, tickets, automation, isAdminReq, runModel, dataDir,
       busy.add(id); calls.push(now);
       let reply, failed = null;
       try {
-        const today = clock().toISOString().slice(0, 10);
+        const today = engine.todayString(clock());
         const out = await runModel({ system: systemPrompt(), prompt: buildPrompt(task, messages, today) });
         reply = parseReply(out && out.text);
         if (!reply.text) failed = 'The agent gave no answer.';

@@ -72,7 +72,7 @@ function removeFromRegistry(file, id) {
 }
 
 // The registered rule. Dependencies are injectable for tests.
-function rule({ dataDir, pendingDir, log = console.log, today = () => new Date().toISOString().slice(0, 10) } = {}) {
+function rule({ dataDir, pendingDir, log = console.log, today = () => require('./todo-engine').todayString() } = {}) {
   return function onComplete(task, tasks) {
     if (!task || !task.id) return undefined;
     const regFile = path.join(dataDir, 'pages.json');
