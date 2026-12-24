@@ -43,6 +43,7 @@ app.set('case sensitive routing', true);
 const CORS_ALLOWED_ORIGINS = ['https://303dashboard.duckdns.org'];
 app.use(cors({ origin: (origin, cb) => cb(null, !!origin && CORS_ALLOWED_ORIGINS.includes(origin)) }));
 app.use(express.json({ limit: '50mb' }));              // must precede mountAuth: /api/login reads req.body
+app.use(require('./origin-guard').create());   // refuse cross-site state-changing requests (fb-1798092923207); env ALLOWED_ORIGINS overrides the list
 const errorReport = require('./error-report').create({ dataDir: path.join(__dirname, '../data') });
 app.use(errorReport.capture);   // every 5xx answer goes to data/error-reports.jsonl for the nightly loop (Alex, 2026-11-25)
 const agentInput = require('./agent-input');   // checks for session rename and chat prompt
