@@ -51,7 +51,10 @@ test('requireAuth sets loopback:true on the loopback branch only', async () => {
   const app = express();
   app.set('trust proxy', 'loopback');
   fs.writeFileSync(path.join(d, 'login.html'), 'x');
-  const { requireAuth } = auth.mountAuth(app, { usersFile: path.join(d, 'users.json'), loginHtmlFile: path.join(d, 'login.html'), behindProxy: true });
+  // Own credentials file: the real one (/home/ubuntu/.ada-dashboard-auth.json) isn't readable in the builder sandbox.
+  const credFile = path.join(d, 'creds.json'); const salt = require('crypto').randomBytes(16);
+  fs.writeFileSync(credFile, JSON.stringify({ salt: salt.toString('hex'), passwordHash: auth.hashPassword('pw', salt).toString('hex'), sessionSecret: require('crypto').randomBytes(32).toString('hex') }));
+  const { requireAuth } = auth.mountAuth(app, { credentialsFile: credFile, usersFile: path.join(d, 'users.json'), loginHtmlFile: path.join(d, 'login.html'), behindProxy: true });
   app.use(requireAuth);
   app.get('/who', (req, res) => res.json(req.user));
   const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
