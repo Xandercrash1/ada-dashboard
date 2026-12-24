@@ -44,25 +44,47 @@ function open(dataDir) {
 function build(dataDir) {
   const FILE = path.join(dataDir, 'feedback.json');
   const LOCK = path.join(dataDir, '.feedback.lock');
-  const STALE_MS = 5000, RETRY_MS = 15, MAX_WAIT_MS = 3000;
+  const STALE_MS = 30000, RETRY_MS = 15, MAX_WAIT_MS = 3000;   // same lock pattern as todo-store.js: owner token, rename-aside reclaim
   const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   let held = 0;   // re-entrant within one process, so a helper called inside mutate() can't deadlock on itself
-
+  let heldToken = null;
+  const newToken = () => `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const readTok = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (_) { return null; } };
+  // Move a stale lock aside (only one waiter's rename can succeed); if we moved a fresh lock someone else just took, put it back.
+  function reclaimStale(seen) {
+    const aside = `${LOCK}.stale-${newToken()}`;
+    try { fs.renameSync(LOCK, aside); } catch (_) { return; }
+    if (readTok(aside) !== seen) { try { fs.linkSync(aside, LOCK); } catch (_) { /* a newer lock is in place */ } }
+    try { fs.unlinkSync(aside); } catch (_) { /* already gone */ }
+  }
   function acquire() {
     const start = Date.now();
     for (;;) {
-      try { const fd = fs.openSync(LOCK, 'wx'); fs.writeSync(fd, String(process.pid)); fs.closeSync(fd); return; } catch (e) {
+      try {
+        const token = newToken();
+        const fd = fs.openSync(LOCK, 'wx');
+        try { fs.writeSync(fd, token); } finally { fs.closeSync(fd); }
+        heldToken = token; return;
+      } catch (e) {
         if (e.code !== 'EEXIST') throw e;
-        try { if (Date.now() - fs.statSync(LOCK).mtimeMs > STALE_MS) { fs.unlinkSync(LOCK); continue; } } catch (_) { /* gone; retry */ }
+        try {
+          const seen = readTok(LOCK);
+          if (seen !== null && Date.now() - fs.statSync(LOCK).mtimeMs > STALE_MS) { reclaimStale(seen); continue; }
+        } catch (_) { /* gone; retry */ }
         if (Date.now() - start > MAX_WAIT_MS) throw new Error('Timed out waiting for the ticket store lock; another process may be stuck holding it.');
         sleep(RETRY_MS);
       }
     }
   }
+  function release() {
+    const token = heldToken; heldToken = null;
+    if (token === null || readTok(LOCK) !== token) return;   // not ours any more: never delete someone else's lock
+    try { fs.unlinkSync(LOCK); } catch (_) { /* already gone */ }
+  }
   function withLock(fn) {
     if (held) { held++; try { return fn(); } finally { held--; } }
     acquire(); held = 1;
-    try { return fn(); } finally { held = 0; try { fs.unlinkSync(LOCK); } catch (_) { /* already gone */ } }
+    try { return fn(); } finally { held = 0; release(); }
   }
   // Missing file = no tickets yet; a file that won't parse is corruption and is never overwritten.
   function read() {

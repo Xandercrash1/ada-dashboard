@@ -262,3 +262,21 @@ test('a purged won\'t-do ticket leaves a tombstone: the same key is counted, nev
   assert.strictEqual(s.create({ type: 'idea', title: 'Done one', dedupeKey: 'loop:idea-2' }).outcome, 'created', 'a purged done ticket behaves as before');
   assert.strictEqual(s.create({ type: 'idea', title: 'Other', dedupeKey: 'loop:other' }).outcome, 'created');
 });
+
+test('ticket lock: a holder slower than 5 s keeps its lock; release never deletes another holder\'s lock (fb-1798097687997)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-lock-'));
+  const s = T.open(dir);
+  const lock = path.join(dir, '.feedback.lock');
+  // a live lock held 6 s by someone else is NOT stolen: we time out instead
+  fs.writeFileSync(lock, 'other-holder');
+  const old = new Date(Date.now() - 6000); fs.utimesSync(lock, old, old);
+  assert.throws(() => s.mutate((x) => x), /Timed out/);
+  assert.strictEqual(fs.readFileSync(lock, 'utf8'), 'other-holder');
+  // a lock over 30 s old is presumed abandoned and reclaimed
+  const dead = new Date(Date.now() - 31000); fs.utimesSync(lock, dead, dead);
+  s.mutate((x) => x);
+  assert.ok(!fs.existsSync(lock));
+  // if our lock was reclaimed and replaced mid-way, our release leaves the new holder's lock alone
+  s.mutate((x) => { fs.unlinkSync(lock); fs.writeFileSync(lock, 'next-holder'); return x; });
+  assert.strictEqual(fs.readFileSync(lock, 'utf8'), 'next-holder');
+});
