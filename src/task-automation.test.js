@@ -191,3 +191,15 @@ test('resolveAuto closes a rule\'s own task through the same path', () => {
   assert.deepStrictEqual(store.readTasks().map((t) => t.id), ['v']);
   assert.strictEqual(auto.resolveAuto('use-or-freeze', 'item-1'), null);
 });
+
+test('repeating task ticked early moves on from its due date, not from today (fb-1798097687812)', () => {
+  reset(); const { store, auto } = setup();   // clock: 2026-11-24
+  const cases = [['Weekly (Mon)', '2026-11-30', '2026-12-07'], ['Monthly (1st)', '2026-12-01', '2027-01-01'], ['Every 2 Weeks (Mon)', '2026-11-30', '2026-12-14'],
+    ['Weekly (Mon)', '2026-11-24', '2026-11-30'], ['Daily', '2026-11-20', '2026-11-25']];   // last two: on/after due, unchanged
+  for (const [frequency, nextDue, want] of cases) {
+    store.writeTasks([{ id: 'r', type: 'recurring', name: 'r', frequency, nextDue }]);
+    const r = auto.completeLocked(store.readTasks(), store.readTasks()[0]);
+    assert.strictEqual(r.body.nextDue, want, `${frequency} due ${nextDue}`);
+    assert.strictEqual(r.body.lastCompleted, '2026-11-24');
+  }
+});

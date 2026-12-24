@@ -132,7 +132,9 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
     let body;
     if (task.type === 'recurring') {
       const today = engine.todayString(clock());
-      const nextDue = engine.calcNextDue(task.frequency, today);
+      // Ticked early (nextDue still in the future): count on from that due date, not from today, so it doesn't land on the same day again.
+      const anchor = task.nextDue && task.nextDue > today ? task.nextDue : today;
+      const nextDue = engine.calcNextDue(task.frequency, anchor);
       if (nextDue === null) return { status: 400, body: { error: `Cannot complete "${task.name}": frequency "${task.frequency}" is unparseable, so no next due date could be computed.` } };
       const jobs = enqueue(jobsFor(task, { source, depth }));
       const updated = { ...task, lastCompleted: today, nextDue, updatedAt: now() };   // dueTime untouched (spread)
