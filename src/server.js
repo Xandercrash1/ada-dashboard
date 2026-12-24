@@ -1272,13 +1272,7 @@ app.get('/api/gemini-usage', (req, res) => {
 });
 require('./backups-status').create().mount(app, { isAdminReq });   // Server tab > Health & Stats: read-only Backups card (filesystem only, no restic)
 require('./project-dash').mount(app, { isAdminReq });   // per-project status dashboards (data/project-dash/<slug>.json; Claude writes via project-dash-cli.js)
-app.post('/api/me/password', (req, res) => {
-  const name = ownerName(req);
-  const { current, next: nextPw } = req.body || {};
-  if (!userStore || !userStore.verify(name, String(current || ''))) return res.status(400).json({ error: 'Current password is incorrect.' });
-  try { userStore.update(name, { password: nextPw }); res.json({ ok: true, relogin: true }); }
-  catch (e) { res.status(400).json({ error: e.message }); }
-});
+app.post('/api/me/password', require('./password-change').create({ checkPassword, getClientIp, ownerName, userStore }));
 // Users admin (admin only — authorizeRole never lets a non-admin reach these)
 invites.mountAdmin(app, { isAdminReq, ownerName });
 app.get('/api/users', (req, res) => res.json(userStore ? userStore.list() : []));
