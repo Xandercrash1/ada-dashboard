@@ -4621,7 +4621,7 @@ function runTalkModel({ system, prompt }) {
 }
 require('./decision-talk').create({ tickets, isAdminReq: isAlexAdminReq, runModel: runTalkModel, dataDir: DATA_DIR }).mount(app);
 // "Talk it over" on a late task (fb-1798072300591): chat only; the routes never change a task.
-require('./task-talk').create({ todoStore, isAdminReq: isAlexAdminReq, runModel: runTalkModel, dataDir: DATA_DIR }).mount(app);
+require('./task-talk').create({ todoStore, tickets, automation, isAdminReq: isAlexAdminReq, runModel: runTalkModel, dataDir: DATA_DIR }).mount(app);
 function completeTaskLocked(tasks, task, opts) { return automation.completeLocked(tasks, task, opts).body.completedEntry; }
 // The worker: retries queued jobs and persists repeating-task roll-forward, once a minute and at start-up.
 function automationTick() {

@@ -82,7 +82,7 @@ function buildPrompt(task, messages, today) {
   ].join('\n');
 }
 
-function create({ todoStore, isAdminReq, runModel, dataDir, clock = () => new Date(), callsPerHour = CALLS_PER_HOUR }) {
+function create({ todoStore, tickets, automation, isAdminReq, runModel, dataDir, clock = () => new Date(), callsPerHour = CALLS_PER_HOUR }) {
   const FILE = path.join(dataDir, 'decision-talks.json');
   const adminOnly = (req, res) => { if (isAdminReq(req)) return false; res.status(403).json({ error: 'Not available for your account.' }); return true; };
   const busy = new Set();
@@ -117,7 +117,76 @@ function create({ todoStore, isAdminReq, runModel, dataDir, clock = () => new Da
   });
   const find = (id) => todoStore.readTasks().find((t) => t.id === id);
 
+  // Alex's tap: apply only the stored proposal. Returns { status, body }. Nothing here comes from the model's text.
+  function applySave(id, body) {
+    const b = body || {};
+    if (b.confirm !== true) return { status: 400, body: { error: 'Tap confirm to apply this.' } };
+    let task = find(id);
+    if (!task) return { status: 404, body: { error: 'Task not found' } };
+    if (busy.has(id)) return { status: 409, body: { error: 'Still thinking about your last message.' } };
+    const rec = load()[key(id)];
+    const s = rec && rec.sessions.at(-1);
+    const p = s && !s.saved ? s.proposal : null;
+    if (!p) return { status: 409, body: { error: 'There is nothing proposed to apply.' } };
+    if (typeof b.proposalAt !== 'string' || b.proposalAt !== p.at) return { status: 409, body: { error: 'That proposal has changed. Look at the latest one.' } };
+    const nowIso = clock().toISOString();
+    const today = nowIso.slice(0, 10);
+    if (p.next === 'delete' && b.deleteConfirm !== true) return { status: 400, body: { error: 'Deleting needs its own tap.' } };
+    let due = null;
+    if (p.next === 'reschedule') {
+      due = b.due == null ? p.due : b.due;
+      if (!validDate(due)) return { status: 400, body: { error: 'Pick a real date (YYYY-MM-DD).' } };
+    }
+    let result = {};
+    if (p.next === 'pm') {
+      if (!tickets) return { status: 500, body: { error: 'Tickets are not available.' } };
+      const r = tickets.create({
+        type: 'improvement', stage: 'pm', source: 'talk', dedupeKey: `task-talk:${id}:${p.at}`,
+        title: `Late task: ${oneLine(task.name)}`.slice(0, 200),
+        body: [`Alex talked this late task over and handed it to the VPS PM (${today}).`, '', `Summary: ${p.summary}`, '',
+          `Task: ${oneLine(task.name)} (id ${id}, project ${oneLine(task.project) || 'none'}, due ${task.dueDate || task.nextDue || 'none'})`,
+          `Transcript: data/decision-talks.json, key "${key(id)}".`].join('\n'),
+      });
+      if (r.error) return { status: 500, body: { error: r.error } };
+      result.ticketId = r.item.id;
+    }
+    let out = null;
+    todoStore.withLock(() => {
+      const tasks = todoStore.readTasks();
+      const idx = tasks.findIndex((t) => t.id === id);
+      if (idx === -1) { out = { status: 404, body: { error: 'Task not found' } }; return; }
+      const t = tasks[idx];
+      if (p.next === 'reschedule') {
+        const field = t.type === 'recurring' ? 'nextDue' : t.type === 'scheduled' ? 'dueDate' : null;
+        if (!field) { out = { status: 400, body: { error: 'This task has no date to move.' } }; return; }
+        tasks[idx] = { ...t, [field]: due, updatedAt: nowIso };   // only the date: tags and priority stay
+        todoStore.writeTasks(tasks);
+      } else if (p.next === 'done') {
+        if (t.autoKind === 'deploy') { out = { status: 400, body: { error: 'A Deploy task is ticked off by hand on the Tasks tab.' } }; return; }
+        const c = automation.completeLocked(tasks, t);
+        if (c.status !== 200) out = { status: c.status, body: c.body };
+      } else if (p.next === 'delete') {
+        todoStore.writeTasks(tasks.filter((x) => x.id !== id));
+      } else if (p.next === 'pm') {
+        const line = `[talk] ${today}: handed to the VPS PM${result.ticketId ? ` (ticket ${result.ticketId})` : ''}. ${p.summary}`;
+        tasks[idx] = { ...t, notes: t.notes ? `${t.notes}\n${line}` : line, updatedAt: nowIso };
+        todoStore.writeTasks(tasks);
+      }
+    });
+    if (out) return out;
+    change((all) => {
+      const r2 = all[key(id)]; const s2 = r2 && r2.sessions.at(-1);
+      if (s2 && !s2.saved) s2.saved = { at: nowIso, next: p.next, ...(due ? { due } : {}), ...(result.ticketId ? { ticketId: result.ticketId } : {}) };
+    });
+    return { status: 200, body: { ok: true, next: p.next, ...(due ? { due } : {}), ...result } };
+  }
+
   function mount(app) {
+    app.post('/api/todo/tasks/:id/talk/save', (req, res) => {
+      if (adminOnly(req, res)) return;
+      try { const r = applySave(req.params.id, req.body); res.status(r.status).json(r.body); } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
     app.get('/api/todo/tasks/:id/talk', (req, res) => {
       if (adminOnly(req, res)) return;
       let task;
