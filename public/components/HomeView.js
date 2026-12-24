@@ -53,7 +53,7 @@ ada-home .h-link { justify-self: start; min-height: 40px; padding: 0 4px; border
 ada-home .h-notice-title { margin: 0; font-weight: 600; }
 ada-home .h-notice { margin: 0; overflow-wrap: anywhere; }
 ada-home figure { margin: 0; display: grid; gap: 6px; }
-ada-home .h-photo { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+ada-home .h-photo { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; touch-action: pan-y; }
 ada-home .h-photo img { display: block; width: auto; height: auto; max-width: 100%; max-height: 70vh; border-radius: 10px; }
 @media (max-width: 759px) { ada-home .h-photo img { max-height: 45vh; } }
 ada-home .h-photo span { display: block; padding: 16px 0; text-align: left; font-weight: 600; color: var(--h-link); }
@@ -221,7 +221,10 @@ class HomeView extends HTMLElement {
     };
     this.r.kopen.onclick =() => window.switchTab('kitchen');
     this.r.mopen.onclick = () => window.switchTab('kitchen');
-    this.r.pick.onclick = () => this.r.ask.showModal();
+    this.r.pick.onclick = () => { if (this.swiped) { this.swiped = false; return; } this.r.ask.showModal(); };
+    this.r.pick.addEventListener('pointerdown', e => { this.swipeX = e.clientX; this.swipeY = e.clientY; this.swiped = false; });
+    this.r.pick.addEventListener('pointerup', e => this.swipePhoto(e));
+    this.r.pick.addEventListener('pointercancel', () => { this.swipeX = null; });
     this.r.ano.onclick = () => this.r.ask.close();
     this.r.ask.onclick = e => { if (e.target === this.r.ask) this.r.ask.close(); };   // the backdrop
     this.r.ago.onclick = () => { this.r.ask.close(); this.r.file.click(); };
@@ -1055,6 +1058,21 @@ class HomeView extends HTMLElement {
     this.wheelAt = now;
     const n = this.photos.length;
     this.photoAt = (this.photoAt + (e.deltaY > 0 ? 1 : n - 1)) % n;
+    this.drawPhoto();
+    this.startPhotoTimer();
+  }
+
+  // A horizontal drag of 40px or more steps to the next (left) or previous (right) photo and doesn't count as a tap.
+  swipePhoto(e) {
+    if (this.swipeX == null) return;
+    const dx = e.clientX - this.swipeX, dy = e.clientY - this.swipeY;
+    this.swipeX = null;
+    if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy)) return;
+    this.swiped = true;
+    setTimeout(() => { this.swiped = false; }, 400);   // in case no click follows
+    if (!this.photos || this.photos.length < 2) return;
+    const n = this.photos.length;
+    this.photoAt = (this.photoAt + (dx < 0 ? 1 : n - 1)) % n;
     this.drawPhoto();
     this.startPhotoTimer();
   }
