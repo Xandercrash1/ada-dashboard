@@ -85,6 +85,7 @@
     .role-pages .ntf-bell, .role-pages #edit-widget-advanced, .role-pages .admin-only { display: none !important; }
     .guest-no-tasks #tab-btn-todo, .guest-no-tasks #mob-btn-todo, .guest-no-projects #tab-btn-projects, .guest-no-projects #mob-btn-projects, .role-guest .not-guest { display: none !important; }
   </style>
+  <script src="/console-unlock.js"></script><!-- window.consoleFetch: re-enter password for shell/admin routes (fb-1798092923111) -->
   <script type="module" src="/components/index.js"></script>
   <script src="/error-report.js"></script><!-- sends this page's JS errors to the nightly loop (2026-11-25) -->
   <script src="/components/BubbleManager.js"></script>
@@ -2697,7 +2698,7 @@
       consoleOutput.innerText = `[Initiating ${name} on remote Ubuntu VPS...]\n[Time: ${new Date().toLocaleTimeString()}]\n\n`;
 
       try {
-        const res = await fetch('/api/scripts/run', {
+        const res = await consoleFetch('/api/scripts/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id })
@@ -2747,7 +2748,7 @@
       out.innerText += `\n$ ${cmd}\n`;
 
       try {
-        const res = await fetch('/api/terminal/exec', {
+        const res = await consoleFetch('/api/terminal/exec', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ command: cmd, sudoPassword })
@@ -3241,7 +3242,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         // X-Promote-Confirm marks this as a genuine button click (see the
         // endpoint's security note in server.js). Same-origin fetch sends the
         // session cookie automatically.
-        const res = await fetch('/api/staging/promote', {
+        const res = await consoleFetch('/api/staging/promote', {
           method: 'POST',
           headers: { 'X-Promote-Confirm': '1' }
         });
@@ -6287,7 +6288,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
     }
     async function makeResetLink(username) {
       let res;
-      try { res = await fetch(`/api/users/${encodeURIComponent(username)}/reset-link`, { method: 'POST' }); }
+      try { res = await consoleFetch(`/api/users/${encodeURIComponent(username)}/reset-link`, { method: 'POST' }); }
       catch (e) { return showAppToast('Could not make the link — check your connection', 'error'); }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showAppToast(d.error || 'Could not make the link', 'error');
@@ -6309,7 +6310,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
         : 'They will only be able to view Home, plus pages, tasks and projects shared with them.';
       if (!await adaConfirm({ title: `Make ${name} ${ROLE_LABEL[role]}?`, message: sees, confirmLabel: 'Change role' })) { select.value = oldRole; return; }
       let res;
-      try { res = await fetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) }); }
+      try { res = await consoleFetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) }); }
       catch (e) { select.value = oldRole; return showAppToast('Could not change the role — check your connection', 'error'); }
       const data = await res.json().catch(() => ({}));
       showAppToast(res.ok ? `${username} is now ${ROLE_LABEL[role]}.` : (data.error || 'Could not change the role'), res.ok ? 'success' : 'error');
@@ -6318,7 +6319,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
     async function toggleUserDisabled(username, disabled) {
       if (disabled && !await adaConfirm({ title: `Disable ${username}?`, message: 'They are signed out at once and cannot sign in. What they made is kept.', confirmLabel: 'Disable', danger: true })) return;
       let res;
-      try { res = await fetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disabled }) }); }
+      try { res = await consoleFetch(`/api/users/${encodeURIComponent(username)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disabled }) }); }
       catch (e) { return showAppToast('Could not update — check your connection', 'error'); }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) showAppToast(data.error || 'Could not update', 'error');

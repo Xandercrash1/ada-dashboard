@@ -230,7 +230,7 @@ class ChatWidget extends HTMLElement {
       if (payload && method !== 'GET') {
         body = JSON.stringify(JSON.parse(payload)); // validate it's real JSON
       }
-      const res = await fetch(endpoint, {
+      const res = await (window.consoleFetch || fetch)(endpoint, {
         method,
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body

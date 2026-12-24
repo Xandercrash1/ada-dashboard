@@ -256,9 +256,10 @@ dt{color:#9aa3b2;font-size:13px;margin-top:12px}dd{margin:2px 0 0;font-family:ui
 <dt>Requested</dt><dd>${esc(dev.requestedAt)} from ${esc(dev.requestIp || 'unknown')}</dd></dl>
 ${pending ? `<p>Approving gives this machine SSH access to the VPS as <code>ubuntu</code>. Revoke it any time from the device list.</p>
 <div class="row"><button id="ok">Approve</button><button id="no">Deny</button></div>` : ''}<div id="msg"></div></div>
+<script src="/console-unlock.js"></script>
 <script>
 async function act(a){
-  const r = await fetch('/api/devices/${encodeURIComponent(dev.id)}/' + a, { method: 'POST', headers: { 'X-Device-Confirm': '1' } });
+  const r = await (window.consoleFetch || fetch)('/api/devices/${encodeURIComponent(dev.id)}/' + a, { method: 'POST', headers: { 'X-Device-Confirm': '1' } });
   const b = await r.json().catch(() => ({}));
   document.getElementById('msg').textContent = r.ok ? ('Done: device is ' + b.status + '. The setup session will continue on its own.') : ('Error: ' + (b.error || r.status));
   if (r.ok) document.querySelectorAll('button').forEach(x => x.disabled = true);

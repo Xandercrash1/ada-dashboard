@@ -26,7 +26,7 @@ class ScriptRunnerWidget extends HTMLElement {
     btn.classList.add('opacity-50');
     
     try {
-      const res = await fetch('/api/scripts/run', {
+      const res = await (window.consoleFetch || fetch)('/api/scripts/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: scriptId })

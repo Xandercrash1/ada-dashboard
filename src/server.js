@@ -43,11 +43,12 @@ app.set('case sensitive routing', true);
 const CORS_ALLOWED_ORIGINS = ['https://303dashboard.duckdns.org'];
 app.use(cors({ origin: (origin, cb) => cb(null, !!origin && CORS_ALLOWED_ORIGINS.includes(origin)) }));
 app.use(express.json({ limit: '50mb' }));              // must precede mountAuth: /api/login reads req.body
+app.use(require('./security-headers').create());   // CSP object-src/base-uri (fb-1798092923111)
 app.use(require('./origin-guard').create());   // refuse cross-site state-changing requests (fb-1798092923207); env ALLOWED_ORIGINS overrides the list
 const errorReport = require('./error-report').create({ dataDir: path.join(__dirname, '../data') });
 app.use(errorReport.capture);   // every 5xx answer goes to data/error-reports.jsonl for the nightly loop (Alex, 2026-11-25)
 const agentInput = require('./agent-input');   // checks for session rename and chat prompt
-const { requireAuth, users: userStore } = mountAuth(app, {
+const { requireAuth, users: userStore, checkPassword } = mountAuth(app, {
   usersFile: path.join(__dirname, '../data/users.json'),   // per instance: live and staging have separate accounts
   loginHtmlFile: path.join(__dirname, '../public/login.html'),
   behindProxy: true,                  // throws at startup if trust proxy is unset
@@ -75,6 +76,12 @@ const moneyApi = require('./money').create({ dataDir: path.join(__dirname, '../d
 app.use(['/api/money', '/money'], require('./money').gate(requireAuth));
 app.use(requireAuth);                 // everything below requires a session
 app.use((req, res, next) => authorizeRole(req, res, next));   // role wall (fb-1790201502191), defined below
+// Console unlock (fb-1798092923111): shell and admin-power routes also need a 10-minute token from re-entering the password.
+const consoleUnlock = require('./console-unlock').create({ checkPassword, isAdmin: (u) => sharing.isAdminUser(u), getClientIp });
+const requireUnlock = consoleUnlock.requireUnlock;
+app.post('/api/console/unlock', consoleUnlock.unlock);
+app.use('/api/users', (req, res, next) => (req.method === 'GET' || req.method === 'HEAD' ? next() : requireUnlock(req, res, next)));   // every POST/PATCH/DELETE, incl. reset-link
+app.post('/api/devices/:id/approve', requireUnlock);   // runs before devices.js mountAdmin's handler
 require('./grimoire-proxy').mountGrimoirePreview(app, { isAdminReq: (req) => isAdminReq(req) });   // /grimoire-next/ preview (2026-11-10)
 // Direct link to Nutrition (admin and 303): serves the app, which opens the view. Guests go Home.
 app.get('/nutrition', (req, res) => (req.user && req.user.role === 'guest') ? res.redirect('/') : res.sendFile(path.join(__dirname, '../public/index.html')));
@@ -621,7 +628,7 @@ function startPromotion(triggerLabel) {
   return { started: true };
 }
 
-app.post('/api/staging/promote', (req, res) => {
+app.post('/api/staging/promote', requireUnlock, (req, res) => {
   if (req.get('X-Promote-Confirm') !== '1') {
     return res.status(403).json({ error: 'Refused: promotion must be initiated from the dashboard button.' });
   }
@@ -929,7 +936,7 @@ app.get('/api/scripts', (req, res) => {
   res.json(readScriptRegistry());
 });
 
-app.post('/api/scripts/run', (req, res) => {
+app.post('/api/scripts/run', requireUnlock, (req, res) => {
   const { id, customArgs } = req.body;
   
   const scriptList = readScriptRegistry();
@@ -996,7 +1003,7 @@ app.get('/api/glance', (req, res) => {
   }
 });
 
-app.post('/api/terminal/exec', (req, res) => {
+app.post('/api/terminal/exec', requireUnlock, (req, res) => {
   const { command } = req.body;
   if (!command || !command.trim()) return res.status(400).json({ error: 'Command required' });
 

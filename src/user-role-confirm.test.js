@@ -13,7 +13,7 @@ async function changeRole(oldRole, newRole, answer) {
   const context = {
     ROLE_LABEL: { '303': '303 (household)', guest: 'Guest' },
     adaConfirm: async (opts) => { asked.push(opts); return answer; },
-    fetch: async (url, opts) => { patches.push([url, opts.method, opts.body]); return { ok: true, json: async () => ({}) }; },
+    consoleFetch: async (url, opts) => { patches.push([url, opts.method, opts.body]); return { ok: true, json: async () => ({}) }; },   // the page sends the PATCH through consoleFetch (fb-1798092923111)
     showAppToast: () => {},
     loadUsers: () => {},
   };

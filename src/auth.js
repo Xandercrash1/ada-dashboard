@@ -566,6 +566,26 @@ function getClientIp(req) {
 }
 
 // ---------------------------------------------------------------------
+// Password re-check for the console unlock (fb-1798092923111). Same verifier and the same two
+// limiters as /api/login, so a wrong guess here counts against the same lockouts.
+// verify(username, password) -> truthy when right. Returns { ok } or { ok:false, status, error }.
+// ---------------------------------------------------------------------
+function createPasswordChecker({ limiter, accountLimiter, verify }) {
+  return function checkPassword(ip, username, password) {
+    if (limiter.isLocked(ip)) return { ok: false, status: 429, error: `Too many failed attempts. Try again in ${Math.ceil(limiter.remainingLockMs(ip) / 1000)}s.` };
+    const acct = accountKey(username);
+    if (accountLimiter.isLocked(acct)) return { ok: false, status: 429, error: `Too many failed attempts for this account. Try again in ${Math.ceil(accountLimiter.remainingLockMs(acct) / 1000)}s.` };
+    if (typeof password !== 'string' || !password) return { ok: false, status: 400, error: 'Password required.' };
+    if (!verify(username, password)) {
+      limiter.recordFailure(ip); accountLimiter.recordFailure(acct);
+      return { ok: false, status: 401, error: 'Incorrect password.' };
+    }
+    limiter.recordSuccess(ip); accountLimiter.recordSuccess(acct);
+    return { ok: true };
+  };
+}
+
+// ---------------------------------------------------------------------
 // mountAuth(app, options)
 // ---------------------------------------------------------------------
 
@@ -647,7 +667,11 @@ function mountAuth(app, options = {}) {
     res.json({ ok: true });
   });
 
-  return { requireAuth, users };
+  const checkPassword = createPasswordChecker({
+    limiter, accountLimiter,
+    verify: (u, pw) => (users ? users.verify(u, pw) : verifyPassword(pw, creds.salt, creds.passwordHash)),
+  });
+  return { requireAuth, users, checkPassword };
 }
 
 // ---------------------------------------------------------------------
@@ -690,6 +714,9 @@ if (require.main === module && process.argv.includes('--setup')) {
 }
 
 module.exports = { loginUrl,
+  createPasswordChecker,
+  createRateLimiter,
+  createAccountLimiter,
   createUserStore,
   mountAuth,
   resolveCredentialsPath,
