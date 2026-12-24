@@ -4533,8 +4533,17 @@ app.get('/api/todo/tasks', (req, res) => {
   }
 });
 
+// Only an admin may aim a task at a device: the device helpers run what they find as Alex's.
+const DEVICE_REFUSAL = 'Only an admin can send a task to a device.';
+function asksForDevice(req) {
+  const b = req.body || {};
+  const set = (v) => Array.isArray(v) ? v.length > 0 : (v !== undefined && v !== null && String(v).trim() !== '');
+  return set(b.device) || set(b.devices);
+}
+
 app.post('/api/todo/tasks', (req, res) => {
   try {
+    if (!isAdminReq(req) && asksForDevice(req)) return res.status(400).json({ error: DEVICE_REFUSAL });
     const { task, errors } = todoValidate.normalizeTask(req.body, null);
     if (errors) return res.status(400).json({ error: errors.join('; '), errors });
     const waitsErr = require('./waits-for').check(todoStore.readTasks(), null, task.waitsFor);
@@ -4565,6 +4574,7 @@ app.post('/api/todo/tasks', (req, res) => {
 
 app.patch('/api/todo/tasks/:id', (req, res) => {
   try {
+    if (!isAdminReq(req) && asksForDevice(req)) return res.status(400).json({ error: DEVICE_REFUSAL });
     let result;
     todoStore.withLock(() => {
       const tasks = todoStore.readTasks();

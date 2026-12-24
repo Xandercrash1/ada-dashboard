@@ -132,8 +132,12 @@ function deviceFilter(args) {
   return (t) => taskDevices(t).some(d => devs.includes(d));   // a several-computers task matches if any of them is in reach
 }
 
+// list/today show Alex's tasks (owner alex or none) unless --all: other users' tasks must not reach the device helpers as Alex's.
+const ownedByAlex = (t) => !t.owner || t.owner === 'alex';
+
 function cmdList(args) {
   let tasks = store.readTasks();
+  if (!args.all) tasks = tasks.filter(ownedByAlex);
   if (args.project) tasks = tasks.filter(t => t.project === args.project);
   if (args.type) tasks = tasks.filter(t => t.type === args.type);
   if (args.device) tasks = tasks.filter(deviceFilter(args));   // --device adaone (+ the devices it reaches; --exact: only it) | none
@@ -199,7 +203,7 @@ function cmdToday(args) {
     if (changed) store.writeTasks(newTasks);
     return newTasks;
   });
-  const awake = engine.withoutWaiting(rolled);   // tasks waiting on another open task stay out of the day view (still in `list`)
+  const awake = engine.withoutWaiting(args.all ? rolled : rolled.filter(ownedByAlex));   // tasks waiting on another open task stay out of the day view (still in `list`)
   const view = engine.buildView(args.device ? awake.filter(deviceFilter(args)) : awake, today);
   const response = { pastDue: view.pastDue, today: view.today, upcoming: view.upcoming, generatedFor: today };
   if (view.flagged && view.flagged.length) response.flagged = view.flagged;
@@ -265,7 +269,7 @@ function main() {
         process.stderr.write(
           'Usage: todo-cli.js <add|list|complete|claim|today|automation> [...args] [--json]\n' +
           '  add --project P --type recurring|scheduled|backlog --name N [--due YYYY-MM-DD] [--next-due YYYY-MM-DD] [--frequency "..."] [--time "8:00pm"] [--device mac|adaone|adatwo|mac,adaone|any] [--waits-for TASK_ID] [--release-business-days N] [--then-name "next task" [--then-days N]] [--priority High|Medium|Low] [--notes "..."] [--skippable true|false] [--end-date YYYY-MM-DD] [--added YYYY-MM-DD]\n' +
-          '  list [--project P] [--type T]\n' +
+          '  list [--project P] [--type T] [--all]   (--all: include other users\' tasks; today takes --all too)\n' +
           '  complete <id>\n' +
           '  claim <id> --device X   (a task listing several computers goes to the first that claims it)\n' +
           '  today\n' +
