@@ -20,17 +20,21 @@ function listOf(item) {
   return [...new Set(out)].filter(x => x !== own);
 }
 
-function isAdminUser(user) { return !user || user.role === 'admin'; }
+// Fail closed (fb-1798092923181): no user is NOT an admin. Loopback callers carry the explicit
+// { username: 'system', role: 'admin' } that auth.js sets, so they still pass.
+function isAdminUser(user) { return !!user && user.role === 'admin'; }
+// Who a request acts as. The loopback user (flag set only by auth.js loopback/exempt branches, never the name 'system') acts as alex; no user at all is nobody (null).
+function ownerNameOf(user) { return !user ? null : (user.loopback === true ? 'alex' : user.username); }
 
 function canSee(user, item) {
-  if (!item) return false;
+  if (!item || !user) return false;
   if (isAdminUser(user)) return true;
   if (ownerOf(item) === user.username) return true;
   const l = listOf(item);
   return l.includes(user.username) || l.includes('@' + user.role);
 }
 
-function canShare(user, item) { return !!item && (isAdminUser(user) || ownerOf(item) === user.username); }
+function canShare(user, item) { return !!item && !!user && (isAdminUser(user) || ownerOf(item) === user.username); }
 
 // Checks a requested list. `people` = usernames that can be named (enabled accounts);
 // names already on the item stay allowed, so a disabled account doesn't block a save.
@@ -70,4 +74,4 @@ function change(user, item, raw, people) {
 
 function view(item) { return { owner: ownerOf(item), sharedWith: listOf(item) }; }
 
-module.exports = { ROLE_TARGETS, ownerOf, listOf, canSee, canShare, clean, change, view };
+module.exports = { isAdminUser, ownerNameOf, ROLE_TARGETS, ownerOf, listOf, canSee, canShare, clean, change, view };

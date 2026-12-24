@@ -317,14 +317,14 @@ function makeRequireAuth(getSecret, exempt, users, revoked) {
     // decides BOTH that the path is exempt-eligible AND that the credential
     // is valid — a bare path check here would be an unauthenticated hole.
     if (typeof exempt === 'function' && exempt(req)) {
-      req.user = { username: 'system', role: 'admin' };
+      req.user = { username: 'system', role: 'admin', loopback: true };   // loopback flag: only these two branches set it
       return next();
     }
 
     // Allow local tools (like the Antigravity Bridge Daemon) to bypass auth
     const ip = getClientIp(req);
     if (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') {
-      req.user = { username: 'system', role: 'admin' };
+      req.user = { username: 'system', role: 'admin', loopback: true };   // loopback flag: only these two branches set it
       return next();
     }
 
@@ -364,6 +364,8 @@ function makeRequireAuth(getSecret, exempt, users, revoked) {
 // credentials file's — so enabling users changes nothing for Alex.
 // ---------------------------------------------------------------------
 const USERNAME_RE = /^[a-z][a-z0-9_-]{1,31}$/;
+// Names no new account may take: 'system' is the loopback stand-in, 'alex' is the seeded owner account (the seed bypasses create()).
+const RESERVED_USERNAMES = ['system', 'alex', 'admin', 'root'];
 const ROLES = ['admin', '303', 'guest'];
 const COLOR_RE = /^#[0-9a-f]{6}$/;
 const cleanDisplayName = (v) => String(v || '').replace(/[<>"'`\\\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -408,6 +410,7 @@ function createUserStore(usersFile, creds) {
     create: ({ username, password, role, displayName, color }) => {
       const name = String(username || '').trim().toLowerCase();
       if (!USERNAME_RE.test(name)) throw new Error('Username: 2–32 characters, lowercase letters, digits, - or _, starting with a letter.');
+      if (RESERVED_USERNAMES.includes(name)) throw new Error('That username is reserved.');
       if (typeof password !== 'string' || password.length < 8) throw new Error('Password must be at least 8 characters.');
       const list = load().slice();
       if (list.some(u => u.username === name)) throw new Error('That username is taken.');
@@ -687,6 +690,7 @@ if (require.main === module && process.argv.includes('--setup')) {
 }
 
 module.exports = { loginUrl,
+  createUserStore,
   mountAuth,
   resolveCredentialsPath,
   hashPassword,
@@ -700,4 +704,5 @@ module.exports = { loginUrl,
   SESSION_TTL_MS,
   ROLES,
   USERNAME_RE,
+  RESERVED_USERNAMES,
 };

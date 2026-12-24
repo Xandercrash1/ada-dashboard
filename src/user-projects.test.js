@@ -51,7 +51,7 @@ test('a page tied to a vault project gets its notes, and only an admin can tie o
   mod.mount(app, { ownerName: () => 'alex', isAdminReq: () => admin });
   const call = async (key, params, body) => {
     let out; const res = { status(c) { this.code = c; return this; }, json(b) { out = { code: this.code || 200, body: b }; return out; } };
-    await routes[key]({ params, body }, res);
+    await routes[key]({ params, body, user: { username: 'alex', role: admin ? 'admin' : 'pages' } }, res);
     return out;
   };
   admin = false;

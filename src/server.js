@@ -1048,8 +1048,8 @@ const aiLimits = require('./ai-limits').create({ dataDir: DATA_DIR });   // 303 
 // own pages — nothing else. DENY BY DEFAULT: authorizeRole lists the only
 // routes a pages user can reach; every handler below additionally filters by
 // owner. Loopback/local tools resolve to a 'system' admin in auth.js.
-const isAdminReq = (req) => !req.user || req.user.role === 'admin';
-const ownerName = (req) => (!req.user || req.user.username === 'system') ? 'alex' : req.user.username;
+const isAdminReq = (req) => sharing.isAdminUser(req.user);   // fail closed: no user is not admin (fb-1798092923181)
+const ownerName = (req) => sharing.ownerNameOf(req.user);   // no user -> null, never 'alex'
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const PROJECT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;   // matches projects.js slugify()
 function pageEntry(id) { return readPagesRegistry().find(pg => pg.id === id) || null; }
@@ -4583,7 +4583,7 @@ const ticketTasks = require('./ticket-tasks').create({ tickets, store: todoStore
 function syncTicketTasks() { try { return ticketTasks.sync(); } catch (e) { console.error('[tickets] task sync failed (the worker tries again):', e.message); return null; } }
 // Self-improvement loop: proposals, ready-to-deploy tasks, status and the kill switch (src/loop.js).
 // Alex's own admin account only (Alex, 2026-12-23): admin role AND username alex; no user = the loopback "system" admin, as for the overdue card.
-const isAlexAdminReq = (req) => isAdminReq(req) && (!req.user || req.user.username === 'alex' || req.user.username === 'system');
+const isAlexAdminReq = (req) => isAdminReq(req) && !!req.user && (req.user.loopback === true || req.user.username === 'alex');
 // Build now (fb-1798008842062) is Alex-only too: isAlexReq gates POST /api/loop/build-now.
 const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, isAlexReq: isAlexAdminReq, sync: syncTicketTasks });
 // Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
@@ -4663,7 +4663,7 @@ app.post('/api/todo/tasks/:id/complete', (req, res) => {
 // Home "Oldest overdue task" card (Alex only, 2026-11-27; src/overdue-review.js). Admin wall via authorizeRole (non-admins
 // never get past it) plus a second check here: only alex, or the loopback "system" admin that stands in for him.
 const overdueReview = require('./overdue-review').create({ dataDir: DATA_DIR, store: todoStore });
-const isAlexReq = (req) => !!req.user && (req.user.username === 'alex' || req.user.username === 'system');
+const isAlexReq = (req) => !!req.user && (req.user.loopback === true || req.user.username === 'alex');
 app.get('/api/todo/overdue-review', (req, res) => {
   if (!isAdminReq(req) || !isAlexReq(req)) return res.status(403).json({ error: 'Not available for your account.' });
   try {
