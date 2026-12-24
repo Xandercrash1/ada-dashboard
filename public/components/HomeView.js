@@ -324,7 +324,7 @@ class HomeView extends HTMLElement {
   async startBuild(t) {
     let r = null, j = null;
     try { r = await fetch('/api/loop/build-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticketId: t.id }) }); j = await r.json().catch(() => null); } catch (e) { /* below */ }
-    if (!r || !r.ok) { this.showBuild(`Approved. The build didn't start: ${(j && j.error) || 'no answer from the server'} The nightly builder will take it.`); return; }
+    if (!r || !r.ok) { this.showBuild(`Approved. The build didn't start: ${(j && j.error) || 'no answer from the server'} It stays approved; the 11pm run takes it if the builder can.`); return; }
     this.buildWatch = t.id;
     if (j && j.queued) { this.showQueued(t.title, j.position); this.buildTimer = setTimeout(() => this.pollBuild(true), 5000); return; }   // behind a running build (fb-1798047401653)
     this.showBuild(`Building “${t.title}”…`);

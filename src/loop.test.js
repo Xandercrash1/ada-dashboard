@@ -470,7 +470,7 @@ test('build-now: refused while paused, on a non-live checkout, and for tickets t
   assert.strictEqual(r.json.paused, true);
   fs.unlinkSync(path.join(h.ops, 'PAUSED'));
   for (const extra of [{ stage: 'proposed' }, { stage: 'pm' }, { stage: 'ready' }, { stage: 'building' }, { stage: 'approved', needsAlex: true },
-    { stage: 'approved', source: 'loop-big' }, { stage: 'approved', buildAttempts: 2 }, {}, { stage: 'approved', status: 'done' }]) {
+    { stage: 'approved', source: 'loop-project' }, { stage: 'approved', buildAttempts: 2 }, {}, { stage: 'approved', status: 'done' }]) {
     const { buildAttempts, status, ...rest } = extra;   // create() ignores these two: set them with update()
     const t = mk(h, rest);
     if (buildAttempts || status) h.tickets.update(t.id, { ...(buildAttempts ? { buildAttempts } : {}), ...(status ? { status } : {}) });
@@ -614,6 +614,9 @@ test('canBuild mirrors the nightly builder\'s buildable()', () => {
   assert.strictEqual(canBuild({ status: 'new', type: 'idea' }), false);
   assert.strictEqual(canBuild({ status: 'new', type: 'idea', stage: 'approved', sessionId: 's' }), false);
   assert.strictEqual(canBuild({ status: 'new', type: 'bug', dedupeKey: 'health:x' }), false);
+  assert.strictEqual(canBuild({ status: 'new', type: 'improvement', stage: 'approved', source: 'loop-big' }), true);
+  assert.strictEqual(canBuild({ status: 'new', type: 'improvement', stage: 'proposed', source: 'loop-big' }), false);
+  assert.strictEqual(canBuild({ status: 'new', type: 'improvement', stage: 'approved', source: 'loop-project' }), false);
   assert.strictEqual(canBuild({ status: 'new', type: 'idea', source: 'loop-agenda' }), false);
   assert.strictEqual(canBuild({ status: 'in-progress', type: 'bug' }), false);
 });

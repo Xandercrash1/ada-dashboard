@@ -67,7 +67,9 @@ function canBuild(t) {
   if (!t || t.status !== 'new' || t.needsAlex || t.sessionId) return false;
   if (t.source === 'loop-agenda' && t.stage !== 'approved') return false;
   const key = String(t.dedupeKey || '');
-  if (['loop-project', 'loop-big'].includes(t.source) || key.startsWith('health:') || key.startsWith('automation-dead:')) return false;
+  // An approved big idea goes to the large builder (plan in steps, asks Alex first if risky), not the VPS PM (Alex, 2026-12-24).
+  if (t.source === 'loop-big' && t.stage !== 'approved') return false;
+  if (t.source === 'loop-project' || key.startsWith('health:') || key.startsWith('automation-dead:')) return false;
   if (NOT_BUILDABLE_STAGES.includes(t.stage)) return false;
   if ((t.buildAttempts || 0) >= 2) return false;
   return t.type === 'bug' || t.stage === 'approved' || t.stage === 'failed';
