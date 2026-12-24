@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Ada Operations Hub</title>
   <meta name="color-scheme" content="light dark">
   <!-- THEME RESOLVER — runs before paint to prevent a dark/light flash.
@@ -246,6 +246,8 @@
     @keyframes typingBounce { 0%, 80%, 100% { transform: scale(0); opacity: 0.5; } 40% { transform: scale(1); opacity: 1; } }
     /* Phone home bar and notch: viewport-fit=cover draws edge to edge, so keep content clear of the insets (0 elsewhere). */
     body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+    /* 16px inputs stop iOS auto-zooming on focus now that pinch-zoom is allowed. */
+    @media (max-width:767.98px){ input, select, textarea { font-size:16px !important; } }
     #mobile-nav { padding-bottom: calc(0.625rem + env(safe-area-inset-bottom, 0px)); justify-content: flex-start; scroll-snap-type: x proximity; scrollbar-width: none; -ms-overflow-style: none; }
     #mobile-nav::-webkit-scrollbar { display: none; }
     #mobile-nav > button { flex: 1 0 64px; min-width: 64px; width: auto; scroll-snap-align: center; }
