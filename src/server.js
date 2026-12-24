@@ -125,6 +125,8 @@ const SCRIPTS_DIR = path.join(__dirname, '../scripts');
 
 const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'agent_sessions.json');
+const { trimSession } = require('./session-trim');   // keep last 400 messages per session; older go to the archive
+const SESSION_ARCHIVE_DIR = path.join(DATA_DIR, 'session-archive');
 const SCHEDULED_FILE = path.join(DATA_DIR, 'scheduled_prompts.json');
 const FEEDBACK_FILE = path.join(DATA_DIR, 'feedback.json');
 const HOMEPAGE_FILE = path.join(DATA_DIR, 'homepage.json');
@@ -3859,6 +3861,7 @@ function appendMessageFreshly(sessionId, message, mutateExtra) {
   if (!session) return false; // session was deleted mid-job — nothing to append to
   if (mutateExtra) mutateExtra(session);
   session.messages.push(message);
+  trimSession(session, SESSION_ARCHIVE_DIR);
   writeSessions(sessions);
   // Feedback lifecycle Step 2: after the message is safely persisted (a
   // feedback-store hiccup must never lose a chat message), check whether a
@@ -3985,6 +3988,7 @@ app.post('/api/agent/sessions/:id/chat', (req, res) => {
     // The user message is appended and persisted BEFORE responding (contract
     // §3), so it renders instantly regardless of how long the turn takes.
     session.messages.push({ role: 'user', text: prompt, timestamp: new Date().toISOString() });
+    trimSession(session, SESSION_ARCHIVE_DIR);
     writeSessions(sessions);
 
     // [BRIDGE INTERCEPT]
