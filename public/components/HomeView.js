@@ -167,6 +167,8 @@ class HomeView extends HTMLElement {
           <button type="button" class="h-link" data-r="retry" hidden>Try again</button>
           <ul class="h-rows" data-r="tasks"></ul>
           <button type="button" class="h-link" data-r="all" hidden></button>
+          <p class="h-note" data-r="enote" role="status" hidden>Events didn’t load.</p>
+          <button type="button" class="h-link" data-r="eretry" hidden>Try again</button>
           <ul class="h-rows" data-r="events" hidden></ul>
           <button type="button" class="h-link" data-r="eadd" hidden>Add event</button>
           <button type="button" class="h-link" data-r="emore">Show upcoming events</button>
@@ -209,6 +211,7 @@ class HomeView extends HTMLElement {
     this.querySelectorAll('[data-r]').forEach(n => { this.r[n.dataset.r] = n; });
     this.r.nedit.onclick = () => window.openAnnouncementModal();
     this.r.retry.onclick = () => this.loadTasks();
+    this.r.eretry.onclick = () => this.loadEvents();
     this.r.all.onclick = () => window.switchTab('todo');
     this.r.eadd.onclick = () => this.openEvent();
     this.r.eno.onclick = () => this.r.edlg.close();
@@ -874,6 +877,7 @@ class HomeView extends HTMLElement {
     const day = d => new Date(d).toLocaleDateString('en-CA', { timeZone: TZ });
     const today = this.events.filter(ev => day(ev.startsAt) <= day(Date.now())).length;   // the list may also show later days
     if (today) parts.push(plural(today, 'event'));
+    if (this.eventError) parts.push('events unavailable');
     this.r.sum.textContent = parts.join(' · ');
   }
 
@@ -917,7 +921,13 @@ class HomeView extends HTMLElement {
     try {
       const a = await getJson(`/api/agenda?days=${this.upcoming ? 31 : 1}`);
       this.events = a.events || [];
-    } catch (e) { this.events = []; }
+      this.eventError = false;
+    } catch (e) {
+      this.events = [];
+      this.eventError = true;
+      this.loadedAt = 0;   // so the next visit refetches
+    }
+    this.r.enote.hidden = this.r.eretry.hidden = !this.eventError;
     this.r.events.hidden = !this.events.length;
     this.r.events.replaceChildren(...this.events.map(ev => {
       const li = el('li', 'h-event');
