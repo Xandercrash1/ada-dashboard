@@ -177,6 +177,22 @@ test('profile saves, targets follow it, weight updates the weigh-in log', async 
   assert.strictEqual((await t.call('amy', '303', 'POST', '/weights', { kg: 5 })).status, 400);
   t.close();
 });
+test('deleting the newest weigh-in restores the older weight and targets', async () => {
+  const t = await setup();
+  await t.call('amy', '303', 'PUT', '/profile', { units: 'imperial', age: 30, sex: 'female', heightCm: 165, weightKg: 62, activity: 'light', goal: 'maintain' });
+  await t.call('amy', '303', 'POST', '/weights', { date: '2099-01-01', kg: 70 });
+  const typo = await t.call('amy', '303', 'POST', '/weights', { date: '2099-01-02', kg: 25 });
+  const before = (await t.call('amy', '303', 'GET', '/profile')).json;
+  assert.strictEqual(before.profile.weightKg, 25);
+  assert.strictEqual((await t.call('amy', '303', 'DELETE', '/weights/' + typo.json.id)).status, 200);
+  const after = (await t.call('amy', '303', 'GET', '/profile')).json;
+  assert.strictEqual(after.profile.weightKg, 70);
+  assert.ok(after.targets.calories > before.targets.calories);
+  const all = (await t.call('amy', '303', 'GET', '/weights')).json;
+  for (const w of all) assert.strictEqual((await t.call('amy', '303', 'DELETE', '/weights/' + w.id)).status, 200);
+  assert.strictEqual((await t.call('amy', '303', 'GET', '/profile')).status, 200);
+  t.close();
+});
 test('history covers 30 days with totals per day', async () => {
   const t = await setup();
   const today = aiLimits.today();

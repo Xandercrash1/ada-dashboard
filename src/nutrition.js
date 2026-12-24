@@ -975,8 +975,11 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
     router.delete('/weights/:id', guard((req, res, user) => {
       const d = load(user);
       const n = d.weights.length;
+      const gone = d.weights.find((w) => w.id === req.params.id);
       d.weights = d.weights.filter((w) => w.id !== req.params.id);
       if (d.weights.length === n) return res.status(404).json({ error: 'No such weigh-in.' });
+      // If the profile weight came from the deleted entry, fall back to the newest remaining one.
+      if (gone && d.weights.length && d.profile.weightKg === gone.kg) d.profile.weightKg = d.weights.reduce((a, b) => (b.date > a.date ? b : a)).kg;
       save(user, d);
       res.json({ ok: true });
     }));
