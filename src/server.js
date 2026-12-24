@@ -109,7 +109,9 @@ app.use('/media', (req, res, next) => {
   const lib = path.posix.normalize(p).split('/')[1] || '';
   return mediaLibraryVisible(req, lib) ? next() : res.status(404).end();
 });
-app.use('/media', express.static(MEDIA_DIR));
+app.use('/media', express.static(MEDIA_DIR, {
+  setHeaders: (res, filePath) => { for (const [k, v] of Object.entries(require('./media-safety').mediaHeaders(filePath))) res.setHeader(k, v); },
+}));
 
 // Directories
 const DATA_DIR = path.join(__dirname, '../data');
@@ -4798,6 +4800,9 @@ app.post('/api/media/upload', async (req, res) => {
     const mimeType = matches[1];
     // Home's photo strip lets every account add photos: images only, into the shared
     // library. sharp re-encodes them below, so nothing but a picture reaches /media.
+    if (!require('./media-safety').isAllowedImageUpload(cleanName, mimeType)) {
+      return res.status(400).json({ error: 'Only webp, png, jpg, jpeg or gif images can be uploaded.' });
+    }
     if (!isAdminReq(req) && (cleanLib !== 'default' || !mimeType.startsWith('image/') || mimeType === 'image/svg+xml')) {
       return res.status(403).json({ error: 'Only photos can be added here.' });
     }
@@ -4818,9 +4823,7 @@ app.post('/api/media/upload', async (req, res) => {
         
       res.json({ success: true, path: `/media/${cleanLib}/${finalName}` });
     } else {
-      const targetPath = path.join(libDir, cleanName);
-      fs.writeFileSync(targetPath, buffer);
-      res.json({ success: true, path: `/media/${cleanLib}/${cleanName}` });
+      res.status(400).json({ error: 'Only images can be uploaded.' });
     }
   } catch (err) {
     res.status(500).json({ error: err.message });
