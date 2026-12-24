@@ -60,8 +60,9 @@
           <span class="flex gap-1 shrink-0">${!p.cooked && p.recipeId ? `<button class="${btn} bg-emerald-600 text-white !min-h-[36px] !px-3" data-act="cook" data-id="${p.recipeId}" data-plan="${p.id}"><i class="fa-solid fa-fire-burner"></i> Cook</button>` : ''}${(p.cooked || !p.recipeId) && p.date <= v.today && p.date >= addDays(v.today, -7) ? `<button class="${ghost} !min-h-[36px] !px-3" data-act="log" data-id="${p.id}" data-recipe="${p.recipeId || ''}">Log</button>` : ''}<button class="min-h-[36px] px-2 text-gray-400" aria-label="Remove from plan" data-act="plan-del" data-id="${p.id}"><i class="fa-solid fa-xmark"></i></button></span></div>`).join('')}
         ${S.planOpen === d ? planForm(d) : ''}</li>`).join('')}</ul></div>`);
     // shopping list
-    out.push(`<div class="${card}"><h3 class="font-semibold mb-1"><i class="fa-solid fa-cart-shopping text-indigo-500"></i> Shopping list</h3><p class="text-xs text-gray-500 mb-2">For the next 7 days of planned meals, minus what you have, plus anything running low.</p>
-      ${v.shopping.length ? `<ul class="space-y-1">${v.shopping.map((s) => `<li class="text-sm flex justify-between gap-2"><span>${esc(s.name)}${s.qty ? ` <span class="text-gray-500">${amount(s.qty, s.unit)}</span>` : ''}</span><span class="text-xs text-gray-400 text-right">${esc(s.why.join(', '))}</span></li>`).join('')}</ul>` : '<p class="text-sm text-gray-500">Nothing needed.</p>'}</div>`);
+    out.push(`<div class="${card}"><h3 class="font-semibold mb-1"><i class="fa-solid fa-cart-shopping text-indigo-500"></i> Shopping list</h3><p class="text-xs text-gray-500 mb-2">For the next 7 days of planned meals, minus what you have, plus anything running low, run out or kept in stock.</p>
+      ${v.shopping.length ? `<ul class="space-y-2">${v.shopping.map((s) => `<li class="text-sm"><div class="flex justify-between gap-2"><span>${esc(s.name)}${s.qty ? ` <span class="text-gray-500">${amount(s.qty, s.unit)}</span>` : ''}</span><span class="text-xs text-gray-400 text-right">${esc(s.why.join(', '))}</span></div>
+        <div class="flex gap-3"><button class="text-xs text-indigo-500 font-semibold min-h-[36px]" data-act="keep-open" data-key="${esc(s.key)}" data-name="${esc(s.name)}" data-unit="${esc(s.unit)}">Keep in stock</button>${s.why.includes('ran out') ? `<button class="text-xs text-gray-500 min-h-[36px]" data-act="ran-out-drop" data-key="${esc(s.key)}">Won't restock</button>` : ''}</div></li>`).join('')}</ul>` : '<p class="text-sm text-gray-500">Nothing needed.</p>'}</div>`);
     // recipes
     out.push(`<div class="${card}"><div class="flex items-center justify-between mb-2"><h3 class="font-semibold"><i class="fa-solid fa-book-open text-indigo-500"></i> Recipes</h3><button class="${ghost} !min-h-[36px]" data-act="recipe-open">${S.recipeOpen ? 'Close' : '<i class="fa-solid fa-plus"></i> New'}</button></div>
       ${S.recipeOpen ? recipeForm() : ''}
@@ -145,6 +146,7 @@
     return `<li class="py-2"><button class="w-full flex items-center justify-between gap-2 text-left min-h-[40px]" data-act="item-open" data-id="${i.id}"><span class="min-w-0"><span class="font-medium">${esc(i.name)}</span> <span class="text-sm text-gray-500">${amount(i.qty, i.unit)}</span>${i.low ? ' <i class="fa-solid fa-battery-quarter text-rose-500" title="Running low"></i>' : ''}${i.typeSource === 'default' || (i.typeSource === 'ai' && i.typeConfidence === 'low') ? ' <span class="text-[11px] text-amber-600 dark:text-amber-400">check the type</span>' : i.typeSource === 'pending' ? ' <i class="fa-solid fa-spinner fa-spin text-gray-400 text-xs" title="Working out the type"></i>' : ''}</span>${badge(i)}</button>
       ${open ? `<div class="mt-2 space-y-2"><div class="flex gap-2"><input id="kit-use-${i.id}" type="number" step="any" min="0" value="${i.qty <= 1 ? qty(i.qty) : 1}" class="${input} !w-24" aria-label="Amount used"><button class="${ghost} flex-1" data-act="item-use" data-id="${i.id}">Used this much</button></div>
         <div class="grid grid-cols-3 gap-2">${PLACES.filter(([k]) => k !== i.location).map(([k, n]) => `<button class="${ghost}" data-act="item-move" data-id="${i.id}" data-to="${k}">To ${n.toLowerCase()}</button>`).join('')}<button class="${ghost} text-rose-500" data-act="item-del" data-id="${i.id}">${i.status === 'expired' ? 'Toss' : 'Remove'}</button></div>
+        <button class="${ghost} w-full" data-act="keep-open" data-key="${esc(i.key)}" data-name="${esc(i.name)}" data-unit="${esc(i.unit)}">Keep in stock</button>
         <label class="block text-xs text-gray-500">Type of food${i.typeSource === 'pending' ? ' (still working it out…)' : i.typeSource === 'ai' ? ' (guessed by AI)' : i.typeSource === 'default' ? ' (no match, please pick)' : ''}<select data-type-for="${i.id}" class="${input} mt-1">${S.v.types.map((t) => `<option value="${t.id}" ${t.id === i.category ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select></label>
         <p class="text-xs text-gray-500">In the ${esc(i.location)} since ${esc(i.placedOn || i.addedOn)}${i.expiresOn ? `, good through ${esc(i.expiresOn)} (${i.expirySource === 'label' ? 'package date' : 'estimated'}); expired the day after` : ''}.</p></div>` : ''}</li>`;
   }
@@ -182,6 +184,16 @@
       <label class="text-sm flex items-center gap-2 mt-1">Batches <input type="number" min="0.25" max="10" step="0.25" value="${c.scale}" data-cook-scale="1" class="${input} !w-20"> <span class="text-xs text-gray-500">(1 = serves ${c.recipe.servings})</span></label>
       ${rows.join('') || '<p class="text-sm text-gray-500 mt-2">Nothing on this recipe is tracked.</p>'}
       <button class="${primary} w-full mt-4" data-act="cook-go" ${open ? 'disabled style="opacity:.5"' : ''}>${open ? `Answer ${open} question${open > 1 ? 's' : ''} above` : 'Cook it and update the kitchen'}</button></div></div>`;
+  }
+
+  // ---------- Keep in stock dialog (amount to keep per item name; empty = remove)
+  function keepSheet() {
+    const k = S.keep; if (!k) return '';
+    return `<div class="fixed inset-0 z-[1100] bg-black/60 flex items-end md:items-center justify-center" data-act="keep-close-bg"><form class="w-full max-w-lg bg-white dark:bg-gray-900 rounded-t-3xl md:rounded-3xl p-5 space-y-3" data-stop="1" data-form="keep" role="dialog" aria-modal="true" aria-label="Keep in stock">
+      <div class="flex items-center justify-between"><h3 class="text-lg font-semibold">Keep ${esc(k.name)} in stock</h3><button type="button" class="min-h-[44px] px-3 text-gray-400" data-act="keep-close" aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+      <p class="text-xs text-gray-500">It goes on the shopping list when you have less than this, or when what you have is past its date.</p>
+      <div class="flex gap-2 items-center"><input name="amount" type="number" step="any" min="0" value="${k.amount == null ? '' : esc(k.amount)}" class="${input} !w-32" aria-label="Amount to keep" placeholder="Amount"><input name="unit" value="${esc(k.unit)}" class="${input}" maxlength="16" placeholder="unit" aria-label="Unit"></div>
+      <div class="flex gap-2"><button class="${primary} flex-1">Save</button>${k.amount != null ? `<button type="button" class="${ghost} flex-1 text-rose-500" data-act="keep-remove">Remove</button>` : ''}</div></form></div>`;
   }
 
   // ---------- Who ate? (after cooking: one confirm logs everyone into their own Nutrition food log)
@@ -237,7 +249,7 @@
     const nav = `<div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-black/5 dark:bg-white/5" role="tablist">${tabs.map(([k, n, ic]) => `<button role="tab" aria-selected="${S.tab === k}" data-act="tab" data-tab="${k}" class="min-h-[44px] rounded-xl text-[13px] font-semibold flex items-center justify-center gap-1.5 ${S.tab === k ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-indigo-300' : 'text-gray-500'}"><i class="fa-solid ${ic}"></i>${n}${k === 'inventory' && alertN ? ` <span class="text-[10px] rounded-full bg-amber-500 text-white px-1.5">${alertN}</span>` : ''}</button>`).join('')}</div>`;
     let body = !S.v ? (S.err ? '' : '<div class="text-sm text-gray-500 p-4"><i class="fa-solid fa-spinner fa-spin"></i> Loading…</div>') : S.tab === 'plan' ? renderPlan() : S.tab === 'inventory' ? renderInventory() : renderAssistant();
     const draft = (document.getElementById('kit-input') || {}).value || '';
-    el.innerHTML = `<div class="max-w-2xl mx-auto space-y-4 pb-24 md:pb-8 px-1"><div class="flex items-baseline justify-between"><h2 class="text-xl font-bold"><i class="fa-solid fa-kitchen-set text-indigo-500"></i> Kitchen</h2><span class="text-xs text-gray-400">alpha ${esc(S.v ? S.v.version : '')}</span></div>${nav}${note()}${body}</div>${cookSheet()}${eatSheet()}`;
+    el.innerHTML = `<div class="max-w-2xl mx-auto space-y-4 pb-24 md:pb-8 px-1"><div class="flex items-baseline justify-between"><h2 class="text-xl font-bold"><i class="fa-solid fa-kitchen-set text-indigo-500"></i> Kitchen</h2><span class="text-xs text-gray-400">alpha ${esc(S.v ? S.v.version : '')}</span></div>${nav}${note()}${body}</div>${cookSheet()}${eatSheet()}${keepSheet()}`;
     const ta = document.getElementById('kit-input'); if (ta && draft) ta.value = draft;
     const ch = document.getElementById('kit-chat'); if (ch && S.tab === 'assistant') ch.lastElementChild && ch.lastElementChild.scrollIntoView({ block: 'nearest' });
   }
@@ -274,7 +286,11 @@
   function onClick(ev) {
     const t = ev.target.closest('[data-act]'); if (!t) return;
     const a = t.dataset.act, id = t.dataset.id;
-    if ((a === 'cook-close-bg' || a === 'eat-close-bg') && ev.target.closest('[data-stop]')) return;
+    if ((a === 'cook-close-bg' || a === 'eat-close-bg' || a === 'keep-close-bg') && ev.target.closest('[data-stop]')) return;
+    if (a === 'keep-open') { const cur = (S.v.keep || {})[t.dataset.key]; S.keep = { name: t.dataset.name, unit: cur ? cur.unit : t.dataset.unit || '', amount: cur ? cur.keep : null }; render(); return; }
+    if (a === 'keep-close' || a === 'keep-close-bg') { S.keep = null; render(); return; }
+    if (a === 'keep-remove') { const k = S.keep; S.keep = null; run(api('/keep', { method: 'PUT', body: { name: k.name, unit: k.unit, amount: 0 } }), 'No longer kept in stock.'); return; }
+    if (a === 'ran-out-drop') { run(api(`/restock/${encodeURIComponent(t.dataset.key)}`, { method: 'DELETE' }), 'Dropped from the list.'); return; }
     if (t.tagName === 'BUTTON' && t.closest('summary')) ev.preventDefault();
     if (a === 'week') { S.weekOff = Math.max(-1, Math.min(2, parseInt(t.dataset.off, 10) || 0)); S.planOpen = null; render(); }
     else if (a === 'tab') { S.tab = t.dataset.tab; S.weekOff = 0; S.err = ''; render(); if (S.tab === 'assistant') loadChat(); }
@@ -336,7 +352,11 @@
     ev.preventDefault();
     const fd = Object.fromEntries(new FormData(f).entries());
     const kind = f.dataset.form;
-    if (kind === 'chat') send((document.getElementById('kit-input') || {}).value || '');
+    if (kind === 'keep') {
+      const k = S.keep; S.keep = null;
+      run(api('/keep', { method: 'PUT', body: { name: k.name, unit: fd.unit, amount: fd.amount } }), fd.amount === '' || Number(fd.amount) === 0 ? 'No longer kept in stock.' : `Keeping ${k.name} in stock.`);
+    }
+    else if (kind === 'chat') send((document.getElementById('kit-input') || {}).value || '');
     else if (kind === 'item') {
       S.msg = 'Adding…'; render();
       run(api('/items', { method: 'POST', body: { name: fd.name, qty: fd.qty, unit: fd.unit, location: fd.location, expiresOn: fd.expiresOn || undefined, lowAt: fd.lowAt === '' ? undefined : fd.lowAt } })).then((r) => {

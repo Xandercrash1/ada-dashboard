@@ -41,7 +41,7 @@ const text = (v, max, what, required = true) => {
 };
 const line = (v, max, what, required = true) => text(String(v == null ? '' : v).replace(/\s+/g, ' '), max, what, required);
 const qtyOf = (v, what = 'Amount') => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 100000) throw badRequest(`${what} must be a number.`); return R.round2(n); };
-const emptyData = () => ({ items: [], recipes: [], plan: [], chats: {}, pending: {}, log: [], eaters: {} });
+const emptyData = () => ({ items: [], restock: [], recipes: [], plan: [], chats: {}, pending: {}, log: [], eaters: {} });
 // Calories and macros per serving, typed once per recipe (Kitchen to Nutrition, phase 1). Calories are required, the rest default to 0.
 const PER_KEYS = ['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium'];
 function cleanPerServing(raw, required) {
@@ -133,18 +133,34 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     }
     return it;
   }
-  const itemView = (it, t) => ({ ...it, ...R.freshness(it, t), low: R.isLow(it) });
+  const itemView = (it, t) => ({ ...it, ...R.freshness(it, t), low: R.isLow(it), key: R.keyOf(it.name) });
   function addItem(d, b, who) {
     if (d.items.length >= MAX.items) throw badRequest('The inventory is full.');
     // Same thing in the same place with the same unit and no package date: top it up instead of a second row.
     const name = line(b.name, 80, 'Name'), unit = R.normUnit(b.unit);
     const loc = R.LOCATIONS.includes(b.location) ? b.location : R.defaultLocation(R.CATEGORIES.includes(b.category) ? b.category : guess(name, unit) || 'other');
     const same = !b.expiresOn && d.items.find((i) => R.keyOf(i.name) === R.keyOf(name) && i.location === loc && i.unit === unit && i.addedOn === today());
+    clearRanOut(d, name);
     if (same) { same.qty = R.round2(same.qty + qtyOf(b.qty == null ? 1 : b.qty)); note(d, who, `Added ${b.qty == null ? 1 : b.qty} ${unit} ${same.name} (now ${same.qty})`); return same; }
     const it = cleanItem({ ...b, name, unit, location: loc });
     d.items.push(it);
     note(d, who, `Added ${it.qty} ${it.unit} ${it.name} to the ${it.location}${it.expiresOn ? `, good through ${it.expiresOn}` : ''}`);
     return it;
+  }
+  // Restock list (per kitchen): { key, name, unit, lowAt, ranOut, keep }. ranOut = a used-up item that had a warn level;
+  // keep = the amount to keep in stock. An entry with neither is dropped.
+  const restockOf = (d, name) => (d.restock || []).find((e) => e.key === R.keyOf(name));
+  const tidyRestock = (d) => { d.restock = (d.restock || []).filter((e) => e.ranOut || e.keep != null); };
+  function setRanOut(d, it) {
+    d.restock = d.restock || [];
+    let e = restockOf(d, it.name);
+    if (!e) { e = { key: R.keyOf(it.name), name: it.name, unit: it.unit, lowAt: null, ranOut: false, keep: null }; d.restock.push(e); }
+    if (e.keep == null) e.unit = it.unit;
+    e.lowAt = it.lowAt; e.ranOut = true;
+  }
+  function clearRanOut(d, name) {
+    const e = restockOf(d, name);
+    if (e) { e.ranOut = false; tidyRestock(d); }
   }
   function useItem(d, itemId, amount, who, why = 'used') {
     const it = d.items.find((i) => i.id === itemId);
@@ -152,6 +168,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     it.qty = R.round2(Math.max(0, it.qty - amount));
     const gone = it.qty <= 0.0001;
     if (gone) d.items = d.items.filter((i) => i !== it);
+    if (gone && it.lowAt != null && it.lowAt !== '' && !d.items.some((i) => R.keyOf(i.name) === R.keyOf(it.name))) setRanOut(d, it);
     note(d, who, `${why === 'cooked' ? 'Cooked with' : 'Used'} ${amount} ${it.unit} ${it.name}${gone ? ' (all gone)' : ` (${it.qty} left)`}`);
     return { ...it, gone };
   }
@@ -207,7 +224,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
         if (c != null) { hit = l; add = c; break; }
       }
       if (hit) { hit.why = [...new Set(hit.why.concat(why))]; hit.qty = R.round2(hit.qty + add); }
-      else lines.push({ name, qty: R.round2(qty), unit, why: [why] });
+      else lines.push({ key: k, name, qty: R.round2(qty), unit, why: [why] });
       out.set(k, lines);
     };
     // Walk the planned meals in date order against a shrinking copy of the inventory.
@@ -221,6 +238,24 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       for (const m of pc.missing) want(m.ingredient, m.short != null ? m.short : m.qty, m.unit, `${r.name} (${p.date.slice(5)})`);
     }
     for (const it of d.items.filter(R.isLow)) want(it.name, Math.max(0, R.round2((it.lowAt || 0) * 2 - it.qty)), it.unit, 'running low');
+    // Restock list: things that ran out, and things with a keep-in-stock amount. Expired stock counts as zero on hand; no date = fine.
+    for (const e of d.restock || []) {
+      const mine = d.items.filter((i) => R.keyOf(i.name) === e.key);
+      if (e.keep != null) {
+        let have = 0;
+        for (const i of mine) {
+          if (i.expiresOn && String(i.expiresOn) < t) continue;
+          const q = i.unit === e.unit ? i.qty : R.convert(i.qty, i.unit, e.unit);
+          if (q != null) have += q;
+        }
+        have = R.round2(have);
+        if (have >= e.keep) continue;
+        if (out.has(e.key)) { out.get(e.key)[0].why = [...new Set(out.get(e.key)[0].why.concat('keep in stock'))]; continue; }
+        want(e.name, R.round2(e.keep - have), e.unit, 'keep in stock');
+      } else if (e.ranOut && !mine.length && !out.has(e.key)) {
+        want(e.name, R.round2((e.lowAt || 0) * 2), e.unit, 'ran out');
+      }
+    }
     return [...out.values()].flat();   // same-name lines stay together
   }
 
@@ -234,6 +269,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       plan: d.plan.filter((p) => p.date >= R.addDays(monday, -7) && p.date <= R.addDays(monday, 20)).sort((a, b) => a.date.localeCompare(b.date) || MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal)),
       alerts: { expired: R.expiredItems(items, t), soon: items.filter((i) => ['today', 'soon'].includes(i.status)), low: items.filter((i) => i.low) },
       shopping: shopping(d, t),
+      keep: Object.fromEntries((d.restock || []).filter((e) => e.keep != null).map((e) => [e.key, { keep: e.keep, unit: e.unit }])),
       log: d.log.slice(-12).reverse(),
       rules: Object.entries(R.SHELF).map(([k, v]) => ({ category: k, label: v.label, fridge: v.fridge || null, freezer: v.freezer || null, pantry: v.pantry || null })),
       meals: MEALS, locations: R.LOCATIONS, types: R.CATEGORIES.map((c) => ({ id: c, label: R.SHELF[c].label })),
@@ -425,6 +461,27 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     router.delete('/items/:id', guard((req, res, user) => {
       const d = load(user); const it = d.items.find((i) => i.id === req.params.id); if (!it) throw badRequest('That item is gone.');
       d.items = d.items.filter((i) => i !== it); note(d, req.kWho, `Removed ${it.name}${req.query.reason ? ` (${line(req.query.reason, 30, 'Reason', false)})` : ''}`); save(user, d); res.json({ state: stateView(d, req) });
+    }));
+
+    // Keep in stock: PUT { name, unit, amount } saves or changes it; amount empty or 0 removes it.
+    router.put('/keep', guard((req, res, user) => {
+      const b = body(req), name = line(b.name, 80, 'Name'), key = R.keyOf(name);
+      if (!key) throw badRequest('Name is required.');
+      const amount = b.amount === '' || b.amount == null ? 0 : qtyOf(b.amount, 'Keep amount');
+      const d = load(user); d.restock = d.restock || [];
+      let e = restockOf(d, name);
+      if (amount > 0) {
+        if (!e) { if (d.restock.length >= MAX.items) throw badRequest('The restock list is full.'); e = { key, name, unit: '', lowAt: null, ranOut: false, keep: null }; d.restock.push(e); }
+        e.unit = line(R.normUnit(b.unit), 16, 'Unit', false); e.keep = amount;
+        note(d, req.kWho, `Keep ${amount} ${e.unit} ${e.name} in stock`.replace(/\s+/g, ' '));
+      } else if (e) { e.keep = null; note(d, req.kWho, `Stopped keeping ${e.name} in stock`); }
+      tidyRestock(d); save(user, d); res.json({ state: stateView(d, req) });
+    }));
+    // Drop a "ran out" line that won't be restocked.
+    router.delete('/restock/:key', guard((req, res, user) => {
+      const d = load(user), e = (d.restock || []).find((x) => x.key === req.params.key);
+      if (e) { e.ranOut = false; tidyRestock(d); save(user, d); }
+      res.json({ state: stateView(d, req) });
     }));
 
     router.post('/recipes', guard((req, res, user) => { const d = load(user); if (d.recipes.length >= MAX.recipes) throw badRequest('The recipe box is full.'); const r = cleanRecipe(body(req)); d.recipes.push(r); note(d, req.kWho, `Saved recipe ${r.name}`); save(user, d); res.json({ recipe: r, state: stateView(d, req) }); }));
