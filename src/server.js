@@ -48,7 +48,7 @@ app.use(require('./origin-guard').create());   // refuse cross-site state-changi
 const errorReport = require('./error-report').create({ dataDir: path.join(__dirname, '../data') });
 app.use(errorReport.capture);   // every 5xx answer goes to data/error-reports.jsonl for the nightly loop (Alex, 2026-11-25)
 const agentInput = require('./agent-input');   // checks for session rename and chat prompt
-const { requireAuth, users: userStore, checkPassword } = mountAuth(app, {
+const { requireAuth, users: userStore, checkPassword, localTrustReport } = mountAuth(app, {
   usersFile: path.join(__dirname, '../data/users.json'),   // per instance: live and staging have separate accounts
   loginHtmlFile: path.join(__dirname, '../public/login.html'),
   behindProxy: true,                  // throws at startup if trust proxy is unset
@@ -82,6 +82,7 @@ const requireUnlock = consoleUnlock.requireUnlock;
 app.post('/api/console/unlock', consoleUnlock.unlock);
 app.use('/api/users', (req, res, next) => (req.method === 'GET' || req.method === 'HEAD' ? next() : requireUnlock(req, res, next)));   // every POST/PATCH/DELETE, incl. reset-link
 app.post('/api/devices/:id/approve', requireUnlock);   // runs before devices.js mountAdmin's handler
+app.get('/api/local-trust-report', localTrustReport);   // loopback callers still without the X-Ada-Local token (fb-1798092923264); admin/loopback only
 require('./grimoire-proxy').mountGrimoirePreview(app, { isAdminReq: (req) => isAdminReq(req) });   // /grimoire-next/ preview (2026-11-10)
 // Direct link to Nutrition (admin and 303): serves the app, which opens the view. Guests go Home.
 app.get('/nutrition', (req, res) => (req.user && req.user.role === 'guest') ? res.redirect('/') : res.sendFile(path.join(__dirname, '../public/index.html')));

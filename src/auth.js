@@ -337,7 +337,70 @@ function createRevocationStore(file) {
 // requireAuth middleware
 // ---------------------------------------------------------------------
 
-function makeRequireAuth(getSecret, exempt, users, revoked) {
+// ---------------------------------------------------------------------
+// Local token (fb-1798092923264, phase A). Local scripts send X-Ada-Local: <token>, the contents
+// of a 600 file. A valid token = the system admin from any address (a bearer secret); a WRONG
+// token is refused outright, never falling back to IP trust. Loopback calls WITHOUT a token still
+// pass unless ADA_LOCAL_REQUIRE_TOKEN=1, but are counted so callers can be migrated before phase B.
+// ---------------------------------------------------------------------
+const LOCAL_TOKEN_HEADER = 'x-ada-local';
+function defaultLocalTokenFile() {
+  return process.env.ADA_LOCAL_TOKEN_FILE || path.join(process.env.HOME || require('os').homedir(), 'ops/secrets/dashboard-local.token');
+}
+
+function createLocalTrust(opts) {
+  opts = opts || {};
+  const fileFn = () => opts.tokenFile || defaultLocalTokenFile();
+  let cache = { file: null, mtimeMs: -1, size: -1, digest: null };
+  function currentDigest() {
+    const file = fileFn();
+    let st;
+    try { st = fs.statSync(file); } catch (e) { cache = { file, mtimeMs: -1, size: -1, digest: null }; return null; }
+    if (cache.file === file && cache.mtimeMs === st.mtimeMs && cache.size === st.size) return cache.digest;   // re-read only when it changes
+    let digest = null;
+    try {
+      const t = fs.readFileSync(file, 'utf8').trim();
+      if (t) digest = crypto.createHash('sha256').update(t).digest();
+    } catch (e) { /* unreadable: no token configured */ }
+    cache = { file, mtimeMs: st.mtimeMs, size: st.size, digest };
+    return digest;
+  }
+  // 'none' = no header; 'ok' = valid; 'bad' = header present but wrong (or no token configured).
+  function check(req) {
+    let h = req.headers && req.headers[LOCAL_TOKEN_HEADER];
+    if (h === undefined) return 'none';
+    if (Array.isArray(h)) h = h.join(',');
+    const want = currentDigest();
+    if (!want || typeof h !== 'string' || !h) return 'bad';
+    const got = crypto.createHash('sha256').update(h.trim()).digest();   // hash both sides: equal length for timingSafeEqual
+    return crypto.timingSafeEqual(got, want) ? 'ok' : 'bad';
+  }
+  const requireToken = () => opts.requireToken !== undefined ? !!opts.requireToken : process.env.ADA_LOCAL_REQUIRE_TOKEN === '1';
+  const seen = new Map();   // "METHOD path" -> { method, path, count, first, last }
+  function note(req) {
+    const p = req.path || '';
+    if (p === '/api/local-trust-report') return;
+    const key = req.method + ' ' + p;
+    let e = seen.get(key);
+    if (!e) {
+      if (seen.size >= 500) return;   // bound memory
+      e = { method: req.method, path: p, count: 0, first: new Date().toISOString(), last: null };
+      seen.set(key, e);
+    }
+    e.count++; e.last = new Date().toISOString();
+  }
+  function report() {
+    return Array.from(seen.values()).sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
+  }
+  function handler(req, res) {
+    if (!req.user || !(req.user.loopback === true || req.user.role === 'admin')) return res.status(403).json({ error: 'Not available for your account.' });
+    const rows = report();
+    res.json({ requireToken: requireToken(), tokenConfigured: !!currentDigest(), total: rows.reduce((n, r) => n + r.count, 0), callers: rows });
+  }
+  return { check, note, report, handler, requireToken };
+}
+
+function makeRequireAuth(getSecret, exempt, users, revoked, localTrust) {
   return function requireAuth(req, res, next) {
     // Caller-supplied exemption (e.g. the remote Mac bridge authenticating
     // with a shared token instead of a browser session cookie). The predicate
@@ -350,9 +413,22 @@ function makeRequireAuth(getSecret, exempt, users, revoked) {
 
     // Allow local tools (like the Antigravity Bridge Daemon) to bypass auth
     const ip = getClientIp(req);
-    if (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') {
-      req.user = { username: 'system', role: 'admin', loopback: true };   // loopback flag: only these two branches set it
+    const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+    const tok = localTrust.check(req);
+    if (tok === 'ok') {
+      req.user = { username: 'system', role: 'admin', loopback: true, localToken: true };   // loopback flag: only these branches set it
       return next();
+    }
+    if (tok === 'bad') {   // wrong token: refused even from loopback (never falls back to IP trust)
+      if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Unauthorized' });
+      return res.redirect(loginUrl(req));
+    }
+    if (isLoopback) {
+      localTrust.note(req);
+      if (!localTrust.requireToken()) {   // ADA_LOCAL_REQUIRE_TOKEN=1 skips this: no IP trust, falls to the cookie check
+        req.user = { username: 'system', role: 'admin', loopback: true };   // loopback flag: only these branches set it
+        return next();
+      }
     }
 
     const cookies = parseCookies(req);
@@ -668,7 +744,8 @@ function mountAuth(app, options = {}) {
   const getSecret = () => secret;
   const users = options.usersFile ? createUserStore(options.usersFile, creds) : null;
   const revoked = createRevocationStore(options.revokedFile || (options.usersFile ? path.join(path.dirname(options.usersFile), 'revoked-sessions.json') : null));
-  const requireAuth = makeRequireAuth(getSecret, options.exempt, users, revoked);
+  const localTrust = createLocalTrust({ tokenFile: options.localTokenFile, requireToken: options.requireLocalToken });
+  const requireAuth = makeRequireAuth(getSecret, options.exempt, users, revoked, localTrust);
 
   // GET /login — serve the login page itself (must stay reachable logged out)
   app.get('/login', (req, res) => {
@@ -734,7 +811,7 @@ function mountAuth(app, options = {}) {
     limiter, accountLimiter,
     verify: (u, pw) => (users ? users.verify(u, pw) : verifyPassword(pw, creds.salt, creds.passwordHash)),
   });
-  return { requireAuth, users, checkPassword, isTrustedDevice: (req, username) => { const u = users ? users.find(username) : { username: 'alex', pv: 0 }; return !!u && isTrustedDevice(req, u.username, u.pv || 0, getSecret()); } };
+  return { requireAuth, users, checkPassword, localTrustReport: localTrust.handler, isTrustedDevice: (req, username) => { const u = users ? users.find(username) : { username: 'alex', pv: 0 }; return !!u && isTrustedDevice(req, u.username, u.pv || 0, getSecret()); } };
 }
 
 // ---------------------------------------------------------------------
