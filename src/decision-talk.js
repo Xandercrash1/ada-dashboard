@@ -118,7 +118,7 @@ function buildPrompt(tk, messages) {
   ].join('\n');
 }
 
-function create({ tickets, isAdminReq, runModel, dataDir, clock = () => new Date(), callsPerHour = CALLS_PER_HOUR }) {
+function create({ tickets, isAdminReq, runModel, dataDir, sync = () => {}, clock = () => new Date(), callsPerHour = CALLS_PER_HOUR }) {
   const FILE = path.join(dataDir, 'decision-talks.json');
   const adminOnly = (req, res) => { if (isAdminReq(req)) return false; res.status(403).json({ error: 'Not available for your account.' }); return true; };
   const busy = new Set();          // tickets with a model call in flight
@@ -254,6 +254,7 @@ function create({ tickets, isAdminReq, runModel, dataDir, clock = () => new Date
         });
       } catch (e) { return res.status(500).json({ error: e.message }); }
       if (r.error) return res.status(r.code).json({ error: r.error });
+      try { sync(); } catch (e) { /* the worker's minute sync retries */ }   // outside the ticket lock
       try {
         change(id, (all) => { const s = all[id].sessions.at(-1); s.saved = { at: clock().toISOString(), next, suggested: p.next, summary: p.summary, line: r.line }; });
       } catch (e) { console.error('[decision-talk] ticket saved but the talk file was not marked:', e.message); }

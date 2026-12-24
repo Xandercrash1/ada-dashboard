@@ -16,7 +16,7 @@ test.after(() => { for (const s of servers) { s.closeAllConnections(); if (s.lis
 const SEE_ME = '[alex] 2026-12-23 00:41: see me. Alex wants to talk this over; the VPS PM raises it in chat.';
 const decide = (next, summary = 'Use blue.') => `Sounds settled.\nDECISION: ${JSON.stringify({ next, summary })}`;
 
-async function harness({ replies = [], callsPerHour } = {}) {
+async function harness({ replies = [], callsPerHour, sync } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-'));
   const tickets = T.open(dir);
   let now = Date.parse('2026-12-23T06:00:00Z');
@@ -27,7 +27,7 @@ async function harness({ replies = [], callsPerHour } = {}) {
   app.use((req, _res, next) => { const u = req.get('x-user') || 'alex'; req.user = { username: u, role: ['alex', 'amy', 'system'].includes(u) ? 'admin' : u }; next(); });
   const isAlex = (req) => req.user.role === 'admin' && ['alex', 'system'].includes(req.user.username);
   D.create({ tickets, isAdminReq: isAlex, clock: () => new Date(now) }).mount(app);
-  K.create({ tickets, isAdminReq: isAlex, runModel, dataDir: dir, clock: () => new Date(now), ...(callsPerHour ? { callsPerHour } : {}) }).mount(app);
+  K.create({ tickets, isAdminReq: isAlex, runModel, dataDir: dir, ...(sync ? { sync } : {}), clock: () => new Date(now), ...(callsPerHour ? { callsPerHour } : {}) }).mount(app);
   const server = await new Promise((ok) => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
   servers.add(server);
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -250,4 +250,14 @@ test('a longer answer that says "see me" waits for a talk', () => {
   const tk = { id: 'x', status: 'new', stage: 'pm', notes: "q\n[alex] 2026-12-23 00:56: I don't even remember what this one is about. See me." };
   require('node:assert').strictEqual(isTalkPending(tk), true);
   require('node:assert').strictEqual(isTalkPending({ ...tk, notes: '[alex] 2026-12-23 00:56: build it' }), false);
+});
+
+test('Save runs the ticket-task sync after the change (fb-1798097687853)', async () => {
+  const seen = [];
+  const h = await harness({ replies: [decide('builder', 'Blue.')], sync: () => { seen.push(h.get('fb-1').needsAlex); } });
+  h.add({ id: 'fb-1', title: 'Pick a colour', needsAlex: true, stage: 'approved', notes: '[loop] 2026-12-22T23:08: the builder needs Alex: red or blue?' });
+  await h.call('POST', '/api/decisions/fb-1/talk', { message: 'blue' });
+  const at = (await h.call('GET', '/api/decisions/fb-1/talk')).json.proposal.at;
+  assert.strictEqual((await h.call('POST', '/api/decisions/fb-1/talk/save', { proposalAt: at })).status, 200);
+  assert.deepStrictEqual(seen, [false]);
 });

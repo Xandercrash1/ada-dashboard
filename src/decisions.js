@@ -54,7 +54,7 @@ function questionOf(tk) {
 const isBuilderQuestion = (tk) => { const ls = lines(tk); return ls.findLastIndex((l) => BUILDER_ASK.test(l)) > ls.findLastIndex((l) => /^\[alex\]/.test(l)); };
 const clean = (a) => String(a == null ? '' : a).trim().replace(/\s*[\r\n]+\s*/g, ' / ');
 
-function create({ tickets, isAdminReq, clock = () => new Date() }) {
+function create({ tickets, isAdminReq, clock = () => new Date(), sync = () => {} }) {
   const adminOnly = (req, res) => { if (isAdminReq(req)) return false; res.status(403).json({ error: 'Not available for your account.' }); return true; };
 
   // Where an answer sends the ticket, and the note line that records it.
@@ -110,6 +110,7 @@ function create({ tickets, isAdminReq, clock = () => new Date() }) {
         });
       } catch (e) { return res.status(500).json({ error: e.message }); }
       if (r.error) return res.status(r.code).json({ error: r.error });
+      try { sync(); } catch (e) { /* the worker's minute sync retries */ }   // outside the ticket lock: its task closes now, not up to a minute later
       res.json({ ok: true, id: r.item.id, stage: r.item.stage || null, editableUntil: editableUntil(r.item) });
     });
 

@@ -231,3 +231,14 @@ test('review fix: a missing ticket file closes no tasks', () => {
   assert.strictEqual(w.sync().closedTasks, 0);
   assert.strictEqual(w.store.readTasks().length, 1);
 });
+
+test('a stale "Ticket:" task ticked after Alex already answered does not close the ticket (fb-1798097687853)', () => {
+  const w = world();
+  const { item } = w.tickets.create({ type: 'feature', title: 'Build it?', needsAlex: true, stage: 'proposed' });
+  w.sync();
+  const task = w.taskFor(item.id); assert.ok(task);
+  w.tickets.mutate((items) => { const t = items.find((i) => i.id === item.id); t.needsAlex = false; t.stage = 'approved'; });   // answered; sync has not run yet
+  w.automation.completeLocked(w.store.readTasks(), task, { source: 'user' });
+  const tk = w.tickets.read().find((t) => t.id === item.id);
+  assert.strictEqual(tk.status, 'new'); assert.strictEqual(tk.stage, 'approved'); assert.ok(!/checked off its task/.test(tk.notes || ''));
+});

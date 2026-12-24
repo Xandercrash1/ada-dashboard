@@ -4612,7 +4612,7 @@ const isAlexAdminReq = (req) => isAdminReq(req) && !!req.user && (req.user.loopb
 // Build now (fb-1798008842062) is Alex-only too: isAlexReq gates POST /api/loop/build-now.
 const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, isAlexReq: isAlexAdminReq, sync: syncTicketTasks });
 // Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
-require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq }).mount(app);
+require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq, sync: syncTicketTasks }).mount(app);
 // "Talk it over" on that card (fb-1798005618388): Sonnet through the Claude CLI with NO tools, MCP, settings or
 // saved session; one turn per call, the server resends the transcript. Only Alex's Save changes the ticket.
 const TALK_MODEL = 'sonnet';   // CLI alias: newest Sonnet
@@ -4630,7 +4630,7 @@ function runTalkModel({ system, prompt }) {
     return { text: String(parsed.result || ''), cost: Number(parsed.total_cost_usd) || 0 };
   });
 }
-require('./decision-talk').create({ tickets, isAdminReq: isAlexAdminReq, runModel: runTalkModel, dataDir: DATA_DIR }).mount(app);
+require('./decision-talk').create({ tickets, isAdminReq: isAlexAdminReq, runModel: runTalkModel, dataDir: DATA_DIR, sync: syncTicketTasks }).mount(app);
 // "Talk it over" on a late task (fb-1798072300591): chat only; the routes never change a task.
 require('./task-talk').create({ todoStore, tickets, automation, isAdminReq: isAlexAdminReq, runModel: runTalkModel, dataDir: DATA_DIR }).mount(app);
 function completeTaskLocked(tasks, task, opts) { return automation.completeLocked(tasks, task, opts).body.completedEntry; }

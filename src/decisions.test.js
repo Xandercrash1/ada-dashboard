@@ -180,3 +180,16 @@ test('"build it" style answers on an approved or failed ticket go back to the bu
   await h.call('POST', '/api/decisions/b4/answer', { answer: 'build it' });
   assert.deepStrictEqual(['b1', 'b2', 'b3', 'b4'].map((id) => h.get(id).stage), ['pm', 'pm', 'pm', 'pm'], 'free text, see me, a yes to a real pm question, and a non-queued stage stay with pm');
 });
+
+test('answering runs the ticket-task sync after the change, outside the ticket lock (fb-1798097687853)', async () => {
+  const tickets = T.open(fs.mkdtempSync(path.join(os.tmpdir(), 'dec-sync-')));
+  const seen = [];
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { req.user = { username: 'alex', role: 'admin' }; next(); });
+  D.create({ tickets, isAdminReq: () => true, sync: () => { seen.push(tickets.read().find((t) => t.id === 'fb-s').needsAlex); } }).mount(app);
+  tickets.mutate((items) => { items.push({ id: 'fb-s', type: 'feature', title: 't', status: 'new', createdAt: new Date().toISOString(), needsAlex: true, stage: 'proposed', notes: '[pm] x: ok?' }); });
+  const server = await new Promise((ok) => { const s = app.listen(0, '127.0.0.1', () => ok(s)); }); servers.add(server);
+  const r = await fetch(`http://127.0.0.1:${server.address().port}/api/decisions/fb-s/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: 'build it' }) });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(seen, [false], 'sync ran once, after needsAlex was cleared');
+});

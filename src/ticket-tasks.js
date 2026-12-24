@@ -32,7 +32,7 @@ function rule(tickets) {
     if (ctx.origin === `automation:${RULE}`) return undefined;   // the sync closed it because the ticket was already handled
     tickets.mutate((items) => {
       const tk = items.find((i) => i.id === task.autoKey);
-      if (!tk || isClosed(tk)) return;
+      if (!tk || isClosed(tk) || !tk.needsAlex) return;   // already answered (stage moved on): a stale task never closes it
       tk.notes = (tk.notes ? tk.notes + '\n' : '') + `[auto] Closed ${new Date().toISOString()}: Alex checked off its task.`;
       tickets.applyUpdate(tk, { status: 'done', processedBy: tk.processedBy || 'alex (task)' });
     });
