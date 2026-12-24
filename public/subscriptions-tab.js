@@ -8,7 +8,7 @@
   const root = () => document.getElementById('subscriptions-root');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (n) => '$' + Number(n || 0).toFixed(2);
-  const S = { data: null, err: '', msg: '', dialog: false, confirm: null, settingsOpen: false, settingsForm: { cardArrival: '', cap: '' }, settingsErr: '', busy: false, editId: null, form: { name: '', price: '', cycle: 'monthly', notes: '', onCard: false, toFind: false, renewsOn: '' }, formErr: '' };
+  const S = { data: null, err: '', msg: '', dialog: false, confirm: null, settingsOpen: false, settingsForm: { cardArrival: '', cap: '' }, settingsErr: '', busy: false, editId: null, form: { name: '', price: '', cycle: 'monthly', notes: '', onCard: false, toFind: false, renewsOn: '', business: false }, formErr: '' };
   const input = 'w-full rounded-xl bg-black/5 dark:bg-white/10 border border-black/10 dark:border-white/10 px-3 py-2.5 text-base';
   const btn = 'min-h-[44px] px-4 rounded-xl text-sm font-semibold';
   const primary = btn + ' bg-indigo-600 text-white hover:bg-indigo-500';
@@ -40,7 +40,8 @@
         <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">${money(t.onCardMonthly)} on card + $10.00 buffer + $30.00 minimum payment</div></div>
       <div class="${card}"><div class="text-xs text-gray-500 dark:text-gray-400">Not moved yet</div>
         <div class="text-2xl font-bold">${money(t.notMovedMonthly)}<span class="text-base font-medium text-gray-500 dark:text-gray-400">/mo</span></div>
-        <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">+ ${money(t.notMovedYearly)}/yr &middot; card arrives ${esc(dateLabel(t.cardArrival))}</div></div>
+        <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">+ ${money(t.notMovedYearly)}/yr &middot; card arrives ${esc(dateLabel(t.cardArrival))}</div>
+        <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">Business: ${money(t.businessMonthly)}/mo</div></div>
     </div>`;
   }
 
@@ -71,6 +72,7 @@
       const gone = s.status === 'cancelled';
       const notes = s.notes ? `<div class="text-xs font-normal text-gray-500 dark:text-gray-400">${esc(s.notes)}</div>` : '';
       const renews = s.renewsOn && !gone ? `<div class="text-xs font-normal text-gray-500 dark:text-gray-400">Renews ${esc(dateLabel(s.renewsOn))}</div>` : '';
+      const biz = s.business ? ' <span class="text-xs font-semibold rounded-full px-2 py-0.5 bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 align-middle">Business</span>' : '';
       const pill = s.toFind && !gone
         ? '<span class="text-xs font-semibold rounded-full px-2 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 whitespace-nowrap">Still to find</span>'
         : gone
@@ -79,7 +81,7 @@
         ? '<span class="text-xs font-semibold rounded-full px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">Yes</span>'
         : `<button type="button" class="text-xs font-semibold rounded-full px-2 py-0.5 bg-rose-500/15 text-rose-500 cursor-pointer hover:bg-rose-500/30 focus:outline-none focus:ring-2 focus:ring-rose-500/50" title="Mark as on the card" data-act="oncard" data-id="${esc(s.id)}">No</button>`;
       return `<tr class="border-t border-black/5 dark:border-white/10 cursor-pointer hover:bg-black/5 dark:hover:bg-white/5${gone ? ' opacity-50' : ''}" data-act="edit" data-id="${esc(s.id)}" title="Edit">
-        <td class="py-2.5 pr-3 font-medium"><span${gone ? ' class="line-through"' : ''}>${esc(s.name)}</span>${notes}${renews}</td>
+        <td class="py-2.5 pr-3 font-medium"><span${gone ? ' class="line-through"' : ''}>${esc(s.name)}</span>${biz}${notes}${renews}</td>
         <td class="py-2.5 pr-3 whitespace-nowrap">${s.price == null ? '<span class="text-gray-400">&mdash;</span>' : money(s.price)}</td>
         <td class="py-2.5 pr-3 capitalize">${esc(s.cycle)}</td>
         <td class="py-2.5 pr-3">${pill}</td>
@@ -102,7 +104,7 @@
       return `<div class="border-t border-black/5 dark:border-white/10 py-2.5 cursor-pointer${gone ? ' opacity-50' : ''}" data-act="edit" data-id="${esc(s.id)}" title="Edit">
         <div class="flex items-baseline justify-between gap-3"><span class="font-medium min-w-0 break-words${gone ? ' line-through' : ''}">${esc(s.name)}</span><span class="whitespace-nowrap">${s.price == null ? '<span class="text-gray-400">&mdash;</span>' : money(s.price)}</span></div>
         ${notes}${renews}
-        <div class="mt-1 flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400"><span class="capitalize">${esc(s.cycle)}</span>${pill}${due}</div></div>`;
+        <div class="mt-1 flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400"><span class="capitalize">${esc(s.cycle)}</span>${pill}${s.business ? '<span class="font-semibold text-indigo-600 dark:text-indigo-400">Business</span>' : ''}${due}</div></div>`;
     };
     const head = (label) => `<div class="pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">${label}</div>`;
     const list = live.map(stack).join('') + (find.length ? head('Still to find') + find.map(stack).join('') : '') + (done.length ? head('Cancelled') + done.map(stack).join('') : '');
@@ -126,6 +128,7 @@
         <label class="block text-sm">Cycle<select class="${input} mt-1" data-f="cycle"><option value="monthly"${f.cycle === 'monthly' ? ' selected' : ''}>Monthly</option><option value="yearly"${f.cycle === 'yearly' ? ' selected' : ''}>Yearly</option></select></label>
         <label class="block text-sm">Next renewal (optional)<input class="${input} mt-1" data-f="renewsOn" type="date" value="${esc(f.renewsOn)}"></label>`}
         <label class="block text-sm">Notes (optional)<textarea class="${input} mt-1" data-f="notes" maxlength="500" rows="2">${esc(f.notes)}</textarea></label>
+        <label class="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" data-f="business" class="h-5 w-5"${f.business ? ' checked' : ''}> Business (Fiverr tools)</label>
         ${S.editId && !gone && !f.toFind ? `<label class="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" data-f="onCard" class="h-5 w-5"${f.onCard ? ' checked' : ''}> On the subscription card</label>` : ''}
         ${S.formErr ? `<div class="bg-rose-500/10 text-rose-500 border border-rose-500/30 rounded-xl px-3 py-2 text-sm">${esc(S.formErr)}</div>` : ''}
         <div class="flex gap-2 flex-wrap items-center">
@@ -165,11 +168,11 @@
   function onClick(e) {
     const a = e.target.closest('[data-act]'); if (!a) return;
     const act = a.dataset.act;
-    if (act === 'add') { S.dialog = true; S.editId = null; S.form = { name: '', price: '', cycle: 'monthly', notes: '', onCard: false, toFind: a.dataset.find === '1', renewsOn: '' }; S.formErr = ''; render(); const n = root().querySelector('[data-f="name"]'); if (n) n.focus(); }
+    if (act === 'add') { S.dialog = true; S.editId = null; S.form = { name: '', price: '', cycle: 'monthly', notes: '', onCard: false, toFind: a.dataset.find === '1', renewsOn: '', business: false }; S.formErr = ''; render(); const n = root().querySelector('[data-f="name"]'); if (n) n.focus(); }
     else if (act === 'edit') {
       const row = S.data && S.data.rows.find((r) => r.id === a.dataset.id); if (!row) return;
       S.dialog = true; S.editId = row.id; S.formErr = '';
-      S.form = { name: row.name, price: row.price == null ? '' : String(row.price), cycle: row.cycle, notes: row.notes || '', onCard: !!row.onCard, wasOnCard: !!row.onCard, toFind: !!row.toFind, wasToFind: !!row.toFind, renewsOn: row.renewsOn || '' };
+      S.form = { name: row.name, price: row.price == null ? '' : String(row.price), cycle: row.cycle, notes: row.notes || '', onCard: !!row.onCard, wasOnCard: !!row.onCard, toFind: !!row.toFind, wasToFind: !!row.toFind, renewsOn: row.renewsOn || '', business: !!row.business };
       render(); const n = root().querySelector('[data-f="name"]'); if (n) n.focus();
     }
     else if (act === 'settings') {
@@ -250,7 +253,7 @@
     S.busy = true; S.formErr = '';
     try {
       if (S.editId) {
-        const body = { name: S.form.name, price: S.form.price === '' ? null : S.form.price, cycle: S.form.cycle, notes: S.form.notes, renewsOn: S.form.renewsOn || null };
+        const body = { name: S.form.name, price: S.form.price === '' ? null : S.form.price, cycle: S.form.cycle, notes: S.form.notes, renewsOn: S.form.renewsOn || null, business: !!S.form.business };
         if (S.form.wasToFind) body.toFind = S.form.toFind && S.form.price === '';   // a price (or unticking) turns it into a normal row
         else if (S.form.onCard !== S.form.wasOnCard) body.onCard = S.form.onCard;
         const r = await api({ method: 'PATCH', path: '/' + encodeURIComponent(S.editId), body });
@@ -259,7 +262,7 @@
         await load();
         return;
       }
-      const r = await api({ method: 'POST', body: S.form.toFind ? { name: S.form.name, toFind: true } : { name: S.form.name, price: S.form.price === '' ? null : S.form.price, cycle: S.form.cycle, renewsOn: S.form.renewsOn || undefined } });
+      const r = await api({ method: 'POST', body: S.form.toFind ? { name: S.form.name, toFind: true, business: !!S.form.business } : { business: !!S.form.business, name: S.form.name, price: S.form.price === '' ? null : S.form.price, cycle: S.form.cycle, renewsOn: S.form.renewsOn || undefined } });
       S.dialog = false;
       S.msg = r.tasks.length ? `Added ${esc(r.row.name)}. Created task${r.tasks.length > 1 ? 's' : ''}: ` + r.tasks.map((t) => `${esc(t.name)} (due ${esc(dateLabel(t.dueDate))})`).join('; ') : `Added ${esc(r.row.name)} to find. No tasks yet.`;
       S.err = '';

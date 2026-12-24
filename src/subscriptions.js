@@ -254,7 +254,9 @@ function computeTotals(subs, settings = getSettings(), today = todoEngine.todayS
   const off = subs.filter(s => s.status !== 'cancelled' && !s.toFind && !s.onCard && hasPrice(s));
   const notMovedMonthly = r2(off.filter(s => s.cycle === 'monthly').reduce((a, s) => a + Number(s.price), 0));
   const notMovedYearly = r2(off.filter(s => s.cycle === 'yearly').reduce((a, s) => a + Number(s.price), 0));
-  return { onCardMonthly, autopay: r2(onCardMonthly + BUFFER + MIN_PAYMENT), notMovedMonthly, notMovedYearly, cap: settings.cap, cardArrival: settings.cardArrival, upcomingYearlyOnCard };
+  const businessMonthly = r2(subs.filter(s => s.business === true && s.status !== 'cancelled' && !s.toFind && hasPrice(s))
+    .reduce((a, s) => a + (s.cycle === 'yearly' ? Number(s.price) / 12 : s.cycle === 'monthly' ? Number(s.price) : 0), 0));
+  return { onCardMonthly, autopay: r2(onCardMonthly + BUFFER + MIN_PAYMENT), notMovedMonthly, notMovedYearly, cap: settings.cap, cardArrival: settings.cardArrival, upcomingYearlyOnCard, businessMonthly };
 }
 
 /** renewsOn: '' / null / undefined -> null; a real YYYY-MM-DD -> itself; anything else pushes an error. */
@@ -286,6 +288,8 @@ function validateNew(body) {
   else if (b.toFind === true) { if (price !== null) errors.push('a still-to-find row has no price yet'); value.toFind = true; }
   const rn = parseRenewsOn(b.renewsOn, errors);
   if (rn) value.renewsOn = rn;
+  if (b.business !== undefined && b.business !== null && typeof b.business !== 'boolean') errors.push('business must be true or false');
+  else if (b.business === true) value.business = true;
   return errors.length ? { errors } : { value };
 }
 
@@ -356,7 +360,8 @@ function planCreate(subs, tasks, value, now, today, settings = getSettings()) {
   if (priceTask) row.priceTaskId = priceTask.id;
   if (value.toFind) row.toFind = true;
   if (value.renewsOn) row.renewsOn = value.renewsOn;
-  const rn = syncRenew(row, [], today, nowIso, true);
+  if (value.business === true) row.business = true;
+  const rn = syncRenew(row, [],today, nowIso, true);
   row = rn.row;
   createdTasks.push(...rn.tasks);
   return { subs: subs.concat([row]), tasks: tasks.concat(createdTasks), row, createdTasks };
@@ -449,6 +454,10 @@ function validatePatch(body) {
     if (typeof b.toFind !== 'boolean') errors.push('toFind must be true or false');
     else value.toFind = b.toFind;
   }
+  if (b.business !== undefined) {
+    if (typeof b.business !== 'boolean') errors.push('business must be true or false');
+    else value.business = b.business;
+  }
   if (b.renewsOn !== undefined) {
     const n0 = errors.length;
     const rn = parseRenewsOn(b.renewsOn, errors);
@@ -472,6 +481,7 @@ function planEdit(subs, tasks, completed, idx, value, now, today, settings = get
   for (const k of ['name', 'price', 'cycle']) if (value[k] !== undefined) row[k] = value[k];
   if (value.notes !== undefined) { if (value.notes) row.notes = value.notes; else delete row.notes; }
   if (value.renewsOn !== undefined) { if (value.renewsOn) row.renewsOn = value.renewsOn; else delete row.renewsOn; }
+  if (value.business !== undefined) { if (value.business) row.business = true; else delete row.business; }
   let newTasks = tasks.slice();
   let newCompleted = completed;
 

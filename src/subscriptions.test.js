@@ -98,7 +98,27 @@ check('create: id slug unique', subs.planCreate([{ id: 'mystery' }], [], { name:
 
 const tl = [row('a', 10, 'monthly', true), row('b', 5.5, 'monthly', true), row('c', 120, 'yearly', true), row('d', 18.98, 'monthly', false), row('e', 60, 'yearly', false), row('f', null, 'monthly', false)];
 check('totals: math', subs.computeTotals(tl, { cardArrival: '2026-12-09', cap: 300 }),
-  { onCardMonthly: 15.5, autopay: 55.5, notMovedMonthly: 18.98, notMovedYearly: 60, cap: 300, cardArrival: '2026-12-09', upcomingYearlyOnCard: [] });
+  { onCardMonthly: 15.5, autopay: 55.5, notMovedMonthly: 18.98, notMovedYearly: 60, cap: 300, cardArrival: '2026-12-09', upcomingYearlyOnCard: [], businessMonthly: 0 });
+
+// business flag
+{
+  const st = { cardArrival: '2026-12-09', cap: 300 };
+  const biz = (r, extra) => ({ ...r, business: true, ...extra });
+  const rs = [biz(row('n8n', 20, 'monthly', true)), biz(row('dom', 120, 'yearly', false)), biz(row('old', 50, 'monthly', true), { status: 'cancelled' }),
+    biz(row('find', null, 'monthly', false), { toFind: true }), row('personal', 9, 'monthly', true), biz(row('noprice', null, 'monthly', false))];
+  const t = subs.computeTotals(rs, st, TODAY);
+  check('business: monthly + yearly/12, ignores cancelled/toFind/personal/no price', t.businessMonthly, 30);
+  check('business: autopay unchanged by the flag', t.autopay, subs.computeTotals(rs.map(({ business: _b, ...r }) => r), st, TODAY).autopay);
+  check('business: validateNew accepts true', subs.validateNew({ name: 'X', business: true }).value, { name: 'X', price: null, cycle: 'monthly', business: true });
+  check('business: validateNew false leaves it off', subs.validateNew({ name: 'X', business: false }).value, { name: 'X', price: null, cycle: 'monthly' });
+  check('business: validateNew rejects non-boolean', [subs.validateNew({ name: 'X', business: 'yes' }).errors.length, subs.validateNew({ name: 'X', business: 1 }).errors.length], [1, 1]);
+  check('business: validatePatch accepts booleans only', [subs.validatePatch({ business: true }).value, subs.validatePatch({ business: false }).value, !!subs.validatePatch({ business: 'true' }).errors], [{ business: true }, { business: false }, true]);
+  check('business: planCreate sets the flag', subs.planCreate([], [], { name: 'Zed', price: 5, cycle: 'monthly', business: true }, NOW, TODAY, st).row.business, true);
+  const on = subs.planEdit([row('a', 5, 'monthly', false)], [], [], 0, { business: true }, NOW, TODAY, st);
+  check('business: planEdit sets the flag', on.row.business, true);
+  const off = subs.planEdit(on.subs, [], [], 0, { business: false }, NOW, TODAY, st);
+  check('business: planEdit clears the flag', 'business' in off.row, false);
+}
 
 // upcoming yearly renewals on the card
 {
