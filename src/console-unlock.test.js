@@ -113,7 +113,7 @@ test('non-admins cannot unlock', async () => {
 test('the CSP header is sent', async () => {
   const h = await start();
   const r = await exec(h, 'alex');
-  assert.strictEqual(r.headers.get('content-security-policy'), "object-src 'none'; base-uri 'none'");
+  assert.strictEqual(r.headers.get('content-security-policy'), "object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   h.close();
 });
 
