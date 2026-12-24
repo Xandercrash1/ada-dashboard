@@ -325,11 +325,26 @@
   }
 
   const val = (id) => { const e = document.getElementById(id); return e ? e.value : ''; };
+  // Form fields worth keeping when a save fails: ids bill-*, acct-*, exp-*.
+  const FIELD_SEL = '[id^="bill-"],[id^="acct-"],[id^="exp-"]';
+  const formFields = () => Array.from(document.querySelectorAll('#money-root ' + FIELD_SEL.split(',').join(',#money-root ')));
+  function snapshotFields(els) {
+    const snap = {};
+    for (const e of els || []) if (e && e.id) snap[e.id] = e.value;
+    return snap;
+  }
+  function restoreFields(els, snap) {
+    for (const e of els || []) if (e && e.id && snap && Object.prototype.hasOwnProperty.call(snap, e.id)) e.value = snap[e.id];
+  }
   async function run(fn) {
+    const snap = snapshotFields(formFields());
     S.busy = true; S.err = ''; S.msg = ''; render();
-    try { await fn(); } catch (e) { S.err = e.message; }
+    restoreFields(formFields(), snap); // the callbacks read the form after this redraw
+    let failed = '';
+    try { await fn(); } catch (e) { failed = e.message || 'Something went wrong.'; }
     S.busy = false;
     await load();
+    if (failed) { S.err = failed; render(); restoreFields(formFields(), snap); }
   }
 
   async function onClick(ev) {
@@ -366,7 +381,7 @@
     if (act === 'addrule') return run(async () => { const p = parseInt(val('rule-pri'), 10); await api('/rules', { method: 'POST', body: { pattern: val('rule-pat'), category: val('rule-cat'), priority: Number.isInteger(p) ? p : undefined } }); S.msg = 'Rule added (applies to new imports).'; });
     if (act === 'addexp') {
       const body = { paidWith: val('exp-acct') || null, date: val('exp-date'), description: val('exp-desc'), amount: val('exp-amt'), expense: true, category: val('exp-cat') || null };
-      S.lastExpCat = body.category || ''; S.lastExpAcct = body.accountId || '';
+      S.lastExpCat = body.category || ''; S.lastExpAcct = body.paidWith || '';
       return run(async () => {
         try { await api('/transactions', { method: 'POST', body }); }
         catch (e) { if (e.status === 409 && confirm(e.message)) await api('/transactions', { method: 'POST', body: Object.assign(body, { force: true }) }); else throw e; }
@@ -412,6 +427,8 @@
   }
   function onKey(ev) { if (ev.key === 'Enter' && ev.target.id === 'money-q') { S.filter.q = ev.target.value; load(); } }
 
+  if (typeof module !== 'undefined' && module.exports) module.exports = { snapshotFields, restoreFields };
+  if (typeof window === 'undefined') return;
   let wired = false;
   window.AdaMoney = {
     show() {
