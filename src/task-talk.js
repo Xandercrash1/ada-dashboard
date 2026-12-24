@@ -26,6 +26,8 @@ const OUTCOMES = {
 };
 const MARKER = /^[ \t]*TASK:[ \t]*(\{.*\})[ \t]*$/m;
 
+// Alex messages that count toward the cap: not the ones whose reply failed (directly followed by an error message).
+const countTurns = (messages) => messages.filter((m, i) => m.role === 'alex' && !(messages[i + 1] && messages[i + 1].role === 'error')).length;
 const oneLine = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 function validDate(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(s)) return false;
@@ -114,7 +116,7 @@ function create({ todoStore, tickets, automation, isAdminReq, runModel, dataDir,
   }
   const view = (task, s) => ({
     id: task.id, name: task.name, project: task.project, dueDate: task.dueDate || null, messages: s.messages, proposal: s.proposal,
-    outcomes: OUTCOMES, turnsLeft: Math.max(0, MAX_TURNS - s.messages.filter((m) => m.role === 'alex').length), busy: busy.has(task.id),
+    outcomes: OUTCOMES, turnsLeft: Math.max(0, MAX_TURNS - countTurns(s.messages)), busy: busy.has(task.id),
   });
   const find = (id) => todoStore.readTasks().find((t) => t.id === id);
 
@@ -213,7 +215,7 @@ function create({ todoStore, tickets, automation, isAdminReq, runModel, dataDir,
       try {
         messages = change((all) => {
           const s = current(all, task);
-          if (s.messages.filter((m) => m.role === 'alex').length >= MAX_TURNS) return null;
+          if (countTurns(s.messages) >= MAX_TURNS) return null;
           s.messages.push({ role: 'alex', text: message, at: clock().toISOString() });
           s.proposal = null;   // only a proposal made after the latest message counts
           return s.messages.slice();

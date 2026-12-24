@@ -206,6 +206,16 @@ test('the turn cap per talk', async () => {
   assert.strictEqual(h.asked.length, K.MAX_TURNS);
 });
 
+test('failed replies do not use up the turn cap', async () => {
+  const h = await harness({ replies: [new Error('a'), new Error('b'), new Error('c'), ...Array(K.MAX_TURNS + 1).fill('ok')], callsPerHour: 100 });
+  h.add({ id: 'fb-1', title: 'T', stage: 'pm', notes: SEE_ME });
+  for (let i = 0; i < 3; i++) assert.strictEqual((await h.call('POST', '/api/decisions/fb-1/talk', { message: 'f' + i })).status, 502);
+  assert.strictEqual((await h.call('GET', '/api/decisions/fb-1/talk')).json.turnsLeft, K.MAX_TURNS);
+  for (let i = 0; i < K.MAX_TURNS; i++) assert.strictEqual((await h.call('POST', '/api/decisions/fb-1/talk', { message: 'm' + i })).status, 200);
+  const r = await h.call('POST', '/api/decisions/fb-1/talk', { message: 'one too many' });
+  assert.strictEqual(r.status, 409);
+});
+
 test('a model failure is recorded and reported, and the talk can carry on', async () => {
   const h = await harness({ replies: [new Error('rate limited'), 'back now'] });
   h.add({ id: 'fb-1', title: 'T', stage: 'pm', notes: SEE_ME });

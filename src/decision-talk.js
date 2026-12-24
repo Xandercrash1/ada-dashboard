@@ -48,6 +48,8 @@ function stamp(d) {
     .formatToParts(d).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
+// Alex messages that count toward the cap: not the ones whose reply failed (directly followed by an error message).
+const countTurns = (messages) => messages.filter((m, i) => m.role === 'alex' && !(messages[i + 1] && messages[i + 1].role === 'error')).length;
 const oneLine = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 
 // Waiting for a talk: Alex answered "see me", the ticket went to the VPS PM and nobody has answered since.
@@ -150,7 +152,7 @@ function create({ tickets, isAdminReq, runModel, dataDir, sync = () => {}, clock
   }
   const view = (tk, s) => ({
     id: tk.id, title: tk.title, question: questionOf(tk), messages: s.messages, proposal: s.proposal,
-    outcomes: OUTCOMES, turnsLeft: Math.max(0, MAX_TURNS - s.messages.filter((m) => m.role === 'alex').length), busy: busy.has(tk.id),
+    outcomes: OUTCOMES, turnsLeft: Math.max(0, MAX_TURNS - countTurns(s.messages)), busy: busy.has(tk.id),
   });
   const find = (id) => tickets.read().find((t) => t.id === id);
 
@@ -191,7 +193,7 @@ function create({ tickets, isAdminReq, runModel, dataDir, sync = () => {}, clock
       try {
         messages = change(id, (all) => {
           const s = current(all, tk);
-          if (s.messages.filter((m) => m.role === 'alex').length >= MAX_TURNS) return null;
+          if (countTurns(s.messages) >= MAX_TURNS) return null;
           s.messages.push({ role: 'alex', text: message, at: clock().toISOString() });
           s.proposal = null;   // a new message reopens the talk: only a proposal made after it can be saved
           return s.messages.slice();
