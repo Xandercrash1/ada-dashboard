@@ -116,6 +116,26 @@ test('older versions can be listed and restored as a draft, and a bad name is re
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('list names that match Object.prototype members are refused, not a 500', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'up-'));
+  const mod = require('./user-projects').create({ dataDir: dir, run: async () => '' });
+  const routes = {};
+  const app = {}; ['get', 'post', 'patch', 'delete'].forEach((m) => { app[m] = (u, f) => { routes[`${m} ${u}`] = f; }; });
+  mod.mount(app, { ownerName: () => 'alex', isAdminReq: () => true });
+  const call = async (key, params, body) => {
+    let out; const res = { status(c) { this.code = c; return this; }, json(b) { out = { code: this.code || 200, body: b }; return out; } };
+    await routes[key]({ params, body, query: {}, user: { username: 'alex', role: 'admin' } }, res);
+    return out;
+  };
+  const p = (await call('post /api/user-projects', {}, { name: 'P', kind: 'splash' })).body;
+  for (const list of ['__proto__', 'constructor', 'prototype', 'toString']) {
+    assert.strictEqual((await call('post /api/user-projects/:id/data/:list', { id: p.id, list }, { a: 1 })).code, 400, list);
+    assert.strictEqual((await call('get /api/user-projects/:id/data/:list', { id: p.id, list })).code, 400, list);
+  }
+  assert.strictEqual((await call('post /api/user-projects/:id/data/:list', { id: p.id, list: 'notes' }, { a: 1 })).code, 200);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('non-admins get 3 site builds a day, a failed build is handed back, admins have no limit', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'up-'));
   let fail = false;

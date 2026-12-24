@@ -429,7 +429,7 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
     // Entries and photos a site saves while it's being used. Anyone who can see the project can add.
     const listName = (req, res) => {
       const n = String(req.params.list || '');
-      if (!/^[A-Za-z0-9_-]{1,60}$/.test(n)) { res.status(400).json({ error: 'That list name can\'t be used.' }); return null; }
+      if (!/^[A-Za-z0-9_-]{1,60}$/.test(n) || n in Object.prototype || n === 'prototype') { res.status(400).json({ error: 'That list name can\'t be used.' }); return null; }
       return n;
     };
     const cleanEntry = (v) => {
