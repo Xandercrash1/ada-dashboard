@@ -42,6 +42,7 @@
       if (S.tab === 'month' || S.tab === 'expenses') S.plan = await api('/month?month=' + encodeURIComponent(S.month));
       if (S.tab === 'stmt') S.summary = await api('/summary?month=' + encodeURIComponent(S.month));
       if (S.tab === 'transactions') await loadTx();
+      if (S.tab === 'month' && !S.due) { try { S.due = await import('/components/due-soon.js'); } catch (e) { S.due = null; } }
       S.err = '';
     } catch (e) { S.err = e.message; }
     render();
@@ -196,7 +197,20 @@
       return `<tr class="${tr}"><td class="py-2 pr-3">${esc(v.category)}</td><td class="py-2 pr-3 w-1/3"><div class="h-2 rounded-full bg-black/10 dark:bg-white/10"><div class="h-2 rounded-full ${v.cents && v.actualCents > v.cents ? 'bg-rose-500' : 'bg-indigo-500'}" style="width:${pct.toFixed(1)}%"></div></div></td>
         <td class="py-2 pr-3 text-right whitespace-nowrap">${esc(usd(v.actualCents))} / ${esc(usd(v.cents))}</td><td class="py-2 ${muted}">${esc(srcLabel(v))}</td></tr>`; }).join('') : `<tr><td class="${muted}">No variable categories yet (Cards & budgets).</td></tr>`;
     const th = (l, r) => `<th class="pb-2 ${r ? 'text-right' : 'text-left'} font-medium">${l}</th>`;
-    return `<div class="space-y-4">${totals}${need}
+    let dueCard = '';
+    const D = S.due;
+    if (D) {
+      const today = D.easternToday();
+      if (p.month === `${today.y}-${String(today.m).padStart(2, '0')}`) {
+        const items = D.dueSoon([
+          ...p.cardChecks.map((c) => ({ name: c.name + ' (card)', dueDay: c.dueDay, cents: c.autopayCents })),
+          ...(p.bills || []).map((b) => ({ name: b.name, dueDay: b.dueDay, cents: b.cents })),
+        ], today);
+        if (items.length) dueCard = `<div class="${card} text-sm"><div class="font-semibold mb-1">Due in the next 7 days</div>${items.map((i) =>
+          `<div class="flex justify-between gap-2"><span>${esc(i.name)}</span><span>${i.cents == null ? 'no amount' : esc(usd(i.cents))} · <span class="${i.days <= 1 ? 'text-rose-500 font-medium' : muted}">${esc(D.daysLabel(i.days))}</span></span></div>`).join('')}</div>`;
+      }
+    }
+    return `<div class="space-y-4">${totals}${need}${dueCard}
       <div class="space-y-2"><div class="font-semibold">Each card: charges vs payment</div>${checks || `<div class="${card} ${muted}">No credit cards yet.</div>`}</div>
       <div class="${card} overflow-x-auto"><div class="font-semibold mb-2">Cash out by payer</div><table class="w-full text-sm">${payers}</table></div>
       <div class="${card} overflow-x-auto"><div class="font-semibold mb-2">Variable spending this month</div><table class="w-full text-sm">${vars}</table></div>
