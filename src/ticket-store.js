@@ -29,6 +29,11 @@ const STAGES = ['proposed', 'approved', 'declined', 'building', 'ready', 'deploy
 const KINDS = ['approval', 'decision', 'hands'];
 const URGENCIES = ['low', 'normal', 'high', 'critical'];   // the Feedback form values; anything else is not stored
 const isClosed = (t) => t.status === 'done' || t.status === 'wont-do';
+// Size caps, so one runaway post can't bloat feedback.json (every read and sync re-parses it).
+const MAX_TITLE = 200, MAX_BODY = 5000, MAX_NOTES = 5000, MAX_SEEN_BODY = 200;   // a whole "[auto] Seen again" note line stays under 300 characters
+const MARK = '…[truncated]';
+const clip = (s, max) => (s.length > max ? s.slice(0, max - MARK.length) + MARK : s);          // keeps the start
+const clipTail = (s, max) => (s.length > max ? MARK + s.slice(s.length - (max - MARK.length)) : s);   // keeps the newest end (notes grow at the end)
 
 const instances = new Map();   // one store (and one re-entrancy count) per data dir per process
 function open(dataDir) {
@@ -80,7 +85,7 @@ function build(dataDir) {
     });
   }
   const clearLinks = (t) => { delete t.taskId; delete t.stagedAt; delete t.sessionId; delete t.stage; delete t.buildAttempts; delete t.laterUntil; };   // a fresh round in the loop too
-  const note = (t, line) => { t.notes = t.notes ? `${t.notes}\n${line}` : line; };
+  const note = (t, line) => { t.notes = clipTail(t.notes ? `${t.notes}\n${clip(String(line), MAX_NOTES)}` : clip(String(line), MAX_NOTES), MAX_NOTES); };
   const newId = (items) => { let id = `fb-${Date.now()}`; while (items.some((i) => i.id === id)) id = `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; return id; };
 
   function applyUpdate(item, patch, nowIso = new Date().toISOString()) {
@@ -104,7 +109,7 @@ function build(dataDir) {
     if (patch.laterUntil !== undefined) { if (patch.laterUntil) item.laterUntil = String(patch.laterUntil); else delete item.laterUntil; }
     if (patch.buildAttempts !== undefined) item.buildAttempts = Math.max(0, Number(patch.buildAttempts) || 0);
     if (patch.processedBy !== undefined) item.processedBy = patch.processedBy;
-    if (patch.notes !== undefined) item.notes = patch.notes;
+    if (patch.notes !== undefined) item.notes = typeof patch.notes === 'string' ? clipTail(patch.notes, MAX_NOTES) : patch.notes;
     if (patch.needsAlex !== undefined) {
       if (patch.needsAlex && !item.needsAlex) delete item.taskId;   // flagged again: a fresh task, not the old finished one
       item.needsAlex = !!patch.needsAlex;
@@ -115,7 +120,7 @@ function build(dataDir) {
 
   function create(f) {
     if (!TYPES.includes(f.type)) return { error: `Invalid type "${f.type}". Must be one of: ${TYPES.join(', ')}` };
-    const title = String(f.title || '').trim();
+    const title = clip(String(f.title || '').trim(), MAX_TITLE);
     if (!title) return { error: 'title is required and must be non-empty.' };
     const key = f.dedupeKey ? String(f.dedupeKey).slice(0, 120) : null;
     return mutate((items) => {
@@ -123,25 +128,25 @@ function build(dataDir) {
       const same = key ? items.find((i) => i.dedupeKey === key) : null;
       if (same && !isClosed(same)) {
         same.repeats = (same.repeats || 1) + 1; same.lastSeenAt = now; same.updatedAt = now;
-        if (f.body && f.body !== same.body) note(same, `[auto] Seen again ${now}: ${String(f.body).slice(0, 300)}`);
+        if (f.body && f.body !== same.body) note(same, `[auto] Seen again ${now}: ${String(f.body).slice(0, MAX_SEEN_BODY)}`);
         if (f.needsAlex && !same.needsAlex) { delete same.taskId; same.needsAlex = true; }
         return { item: same, outcome: 'updated' };
       }
       if (same && same.status === 'wont-do') {   // Alex decided against it: counted and noted, never reopened
         same.repeats = (same.repeats || 1) + 1; same.lastSeenAt = now; same.updatedAt = now;
-        note(same, `[auto] Seen again ${now} (left as wont-do)${f.body && f.body !== same.body ? ': ' + String(f.body).slice(0, 300) : ''}.`);
+        note(same, `[auto] Seen again ${now} (left as wont-do)${f.body && f.body !== same.body ? ': ' + String(f.body).slice(0, MAX_SEEN_BODY) : ''}.`);
         return { item: same, outcome: 'updated' };
       }
       if (same) {
-        note(same, `[auto] Came back ${now}; reopened (it was done)${f.body && f.body !== same.body ? ': ' + String(f.body).slice(0, 300) : ''}.`);
+        note(same, `[auto] Came back ${now}; reopened (it was done)${f.body && f.body !== same.body ? ': ' + String(f.body).slice(0, MAX_SEEN_BODY) : ''}.`);
         same.status = 'new'; same.repeats = (same.repeats || 1) + 1; same.lastSeenAt = now; same.updatedAt = now;
         if (f.needsAlex !== undefined) same.needsAlex = !!f.needsAlex;
         clearLinks(same);
         if (STAGES.includes(f.stage)) same.stage = f.stage;   // a re-raised proposal goes back on the card   // the old task, stage and session belonged to the last round; the sync makes a new task if needed
         return { item: same, outcome: 'reopened' };
       }
-      const item = { id: newId(items), type: f.type, title, body: typeof f.body === 'string' ? f.body : '', status: 'new',
-        createdAt: now, updatedAt: now, processedAt: null, processedBy: f.processedBy || null, notes: f.notes || null,
+      const item = { id: newId(items), type: f.type, title, body: typeof f.body === 'string' ? clip(f.body, MAX_BODY) : '', status: 'new',
+        createdAt: now, updatedAt: now, processedAt: null, processedBy: f.processedBy || null, notes: f.notes ? clipTail(String(f.notes), MAX_NOTES) : null,
         ...(STAGES.includes(f.stage) ? { stage: f.stage } : {}), ...(KINDS.includes(f.kind) ? { kind: f.kind } : {}), ...(f.source ? { source: String(f.source).slice(0, 40) } : {}),
         ...(URGENCIES.includes(f.urgency) ? { urgency: f.urgency } : {}),...(key ? { dedupeKey: key } : {}), ...(f.needsAlex ? { needsAlex: true } : {}),
         ...(DEVICES.includes(f.device) ? { device: f.device } : {}) };

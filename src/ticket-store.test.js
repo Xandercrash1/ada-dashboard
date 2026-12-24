@@ -59,6 +59,34 @@ test('urgency: the Feedback form values are kept, anything else is dropped', () 
   }
 });
 
+test('size caps: title, body and notes are truncated with a marker; normal tickets are unchanged', () => {
+  const s = T.open(tmp());
+  const big = 'x'.repeat(10000);
+  const { item } = s.create({ type: 'bug', title: big, body: big, notes: big });
+  assert.ok(item.title.length <= 200 && item.title.endsWith('…[truncated]'));
+  assert.ok(item.body.length <= 5000 && item.body.endsWith('…[truncated]'));
+  assert.ok(item.notes.length <= 5000 && item.notes.includes('…[truncated]'));
+  const small = s.create({ type: 'idea', title: 'Short title', body: 'Short body', notes: 'a note' }).item;
+  assert.strictEqual(small.title, 'Short title'); assert.strictEqual(small.body, 'Short body'); assert.strictEqual(small.notes, 'a note');
+  // a note sent as old notes + a new line keeps the newest end
+  const upd = s.update(small.id, { notes: big + '\nNEWEST LINE' }).item;
+  assert.ok(upd.notes.length <= 5000 && upd.notes.endsWith('NEWEST LINE'));
+});
+
+test('size caps: "Seen again" notes stay short', () => {
+  const s = T.open(tmp());
+  const a = s.create({ type: 'bug', title: 't', body: 'first', dedupeKey: 'k:big' }).item;
+  const before = s.read()[0].notes || '';
+  const b = s.create({ type: 'bug', title: 't', body: 'y'.repeat(10000), dedupeKey: 'k:big' });
+  assert.strictEqual(b.outcome, 'updated');
+  const added = b.item.notes.slice(before.length);
+  assert.ok(added.length > 0 && added.length <= 300, `added ${added.length}`);
+  s.update(a.id, { status: 'wont-do' });
+  const len = s.read()[0].notes.length;
+  const c = s.create({ type: 'bug', title: 't', body: 'z'.repeat(10000), dedupeKey: 'k:big' });
+  assert.ok(c.item.notes.length - len <= 300);
+});
+
 test('two processes writing at once lose nothing (the lock)', () => {
   const dir = tmp();
   const script = `const s=require(${JSON.stringify(path.join(__dirname, 'ticket-store'))}).open(${JSON.stringify(dir)});for(let i=0;i<40;i++)s.create({type:'bug',title:process.argv[1]+i});`;
