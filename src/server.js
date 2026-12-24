@@ -209,8 +209,14 @@ function writePagesRegistry(pages) {
   writeFileAtomic(PAGES_REGISTRY_FILE, JSON.stringify(pages, null, 2));
 }
 function getPageDocPath(pageId) {
-  if (pageId === 'home') return HOMEPAGE_FILE;
-  return path.join(PAGES_DIR, `${pageId}.json`);
+  return require('./page-doc-path').pageDocPath(PAGES_DIR, HOMEPAGE_FILE, pageId);
+}
+// For the content routes: null if ok, else { code, error }. Non-home ids must be a slug AND registered.
+function pageContentIdError(id) {
+  if (id === 'home') return null;
+  if (!require('./page-doc-path').PAGE_ID_RE.test(id)) return { code: 400, error: 'Invalid page' };
+  if (!readPagesRegistry().some(p => p.id === id)) return { code: 404, error: 'Page not found' };
+  return null;
 }
 
 // Ensure registry exists
@@ -1883,6 +1889,8 @@ app.get('/api/pages/:id/content', (req, res) => {
   // Sanitized on READ too (fb-1790201502182): the Designer's Claude engine
   // writes the file directly, bypassing every write-path check.
   if (id === 'home') return res.json(readHomepage());
+  const idErr = pageContentIdError(id);
+  if (idErr) return res.status(idErr.code).json({ error: idErr.error });
   const docPath = getPageDocPath(id);
   if (!fs.existsSync(docPath)) return res.json({ widgets: [] });
   const doc = sanitizePageDocFields(readJsonStoreOrThrow(docPath)).doc;
@@ -1913,6 +1921,8 @@ app.delete('/api/pages/:id', (req, res) => {
 // Update page content directly (if UI wants to modify without agent)
 app.post('/api/pages/:id/content', (req, res) => {
   const id = req.params.id;
+  const idErr = pageContentIdError(id);
+  if (idErr) return res.status(idErr.code).json({ error: idErr.error });
   const docPath = getPageDocPath(id);
   try {
     const { expectedUpdatedAt, ...doc } = req.body || {};
