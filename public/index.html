@@ -6266,6 +6266,8 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       };
       const list = await getList('/api/users');
       const invites = await getList('/api/invites');
+      const recent = (await getList('/api/invites?recent=1')) || [];
+      const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 2880 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
       const failMsg = (text) => `<div class="flex items-center gap-3 py-3 text-xs text-rose-400"><span>${text}</span><button onclick="loadUsers()" class="px-2.5 py-1 rounded-lg border border-white/10 text-gray-300 hover:text-white">Retry</button></div>`;
       const me = window.ME || {};
       if (list === null) box.innerHTML = failMsg("Couldn't load people");
@@ -6290,6 +6292,8 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
           <div class="flex-1 text-gray-300">${x.kind === 'reset' ? 'Password reset for ' + escapeHtml(x.username) : 'Invite as ' + escapeHtml(ROLE_LABEL[x.role] || x.role)} · expires ${new Date(x.expiresAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div>
           <button onclick="revokeInvite('${escapeHtml(x.id)}')" class="px-2.5 py-1 rounded-lg border border-white/10 text-rose-400">Cancel link</button>
         </div>`).join('') : '';
+      if (inv && invites !== null && recent.length) inv.innerHTML += '<div class="text-[11px] font-semibold text-gray-400 uppercase tracking-wide pt-3">Recently used</div>' + recent.map(x => `
+        <div class="py-1 text-xs text-gray-400">${x.kind === 'reset' ? 'Reset used for ' + escapeHtml(x.usedBy || x.username || '') : escapeHtml(x.usedBy || 'Someone') + ' joined'} · ${ago(x.usedAt)}</div>`).join('');
     }
     function showLink(title, url, note) {
       const m = modalShell('link-modal');

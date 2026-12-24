@@ -23,10 +23,10 @@ function setup() {
   const app = {};
   for (const m of ['get', 'post', 'delete']) app[m] = (p, h) => { routes[m + ' ' + p] = h; };
   inv.mountPublic(app, { getClientIp: () => '1.1.1.1' });
-  inv.mountAdmin(app, { isAdminReq: () => true, ownerName: () => 'alex' });
-  const call = (key, { params = {}, body = {} } = {}) => {
+  inv.mountAdmin(app, { isAdminReq: (req) => req.isAdmin !== false, ownerName: () => 'alex' });
+  const call = (key, { params = {}, body = {}, query = {}, admin = true } = {}) => {
     const res = { code: 200, body: null, set() {}, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
-    routes[key]({ params, body }, res);
+    routes[key]({ params, body, query, isAdmin: admin }, res);
     return res;
   };
   return { dataDir, inv, call, created, advance: (ms) => { t += ms; } };
@@ -87,6 +87,27 @@ test('revoked invite is refused', () => {
   const r = s.call('post /api/invites', { body: { role: 'guest' } }).body;
   assert.strictEqual(s.call('delete /api/invites/:id', { params: { id: r.id } }).code, 200);
   assert.strictEqual(s.call('get /api/invite/:token', { params: { token: tokenOf(r.url) } }).code, 404);
+});
+
+test('recent=1 lists used links without token or hash; non-admin refused; default list stays live-only', () => {
+  const s = setup();
+  const token = tokenOf(s.call('post /api/invites', { body: { role: '303' } }).body.url);
+  s.call('post /api/invites', { body: { role: 'guest' } });
+  s.call('post /api/invite/:token', { params: { token }, body: { username: 'sam', password: 'pw-long-enough' } });
+  const recent = s.call('get /api/invites', { query: { recent: '1' } });
+  assert.strictEqual(recent.code, 200);
+  assert.strictEqual(recent.body.length, 1);
+  assert.strictEqual(recent.body[0].usedBy, 'sam');
+  assert.ok(recent.body[0].usedAt);
+  const json = JSON.stringify(recent.body);
+  assert.ok(!json.includes(token) && !json.includes('tokenHash'));
+  assert.strictEqual(s.call('get /api/invites', { query: { recent: '1' }, admin: false }).code, 403);
+  const open = s.call('get /api/invites').body;
+  assert.strictEqual(open.length, 1);
+  assert.strictEqual(open[0].usedAt, null);
+  assert.strictEqual(open[0].revoked, false);
+  s.advance(8 * 24 * 3600 * 1000);
+  assert.strictEqual(s.call('get /api/invites', { query: { recent: '1' } }).body.length, 0);
 });
 
 test('reset link: unknown user 404, new link replaces the old one', () => {

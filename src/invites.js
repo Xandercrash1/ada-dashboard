@@ -25,7 +25,8 @@ function create({ dataDir, users, baseUrl, pageFile, now = () => Date.now() }) {
     fs.renameSync(tmp, file);
   };
   const live = (x) => x && !x.usedAt && !x.revokedAt && x.expiresAt > now();
-  const pub = (x) => ({ id: x.id, kind: x.kind, role: x.role || null, username: x.username || null, by: x.by, createdAt: new Date(x.createdAt).toISOString(), expiresAt: new Date(x.expiresAt).toISOString() });
+  const pub = (x) => ({ id: x.id, kind: x.kind, role: x.role || null, username: x.username || null, by: x.by, createdAt: new Date(x.createdAt).toISOString(), expiresAt: new Date(x.expiresAt).toISOString(),
+    usedAt: x.usedAt ? new Date(x.usedAt).toISOString() : null, usedBy: x.usedBy || null, revoked: !!x.revokedAt });
   const findLive = (token) => TOKEN_RE.test(String(token || '')) ? read().find(x => x.tokenHash === hash(token) && live(x)) || null : null;
   const make = (fields) => {
     const token = crypto.randomBytes(32).toString('base64url');
@@ -80,7 +81,14 @@ function create({ dataDir, users, baseUrl, pageFile, now = () => Date.now() }) {
   // Behind requireAuth; authorizeRole lets only admins reach these.
   function mountAdmin(app, { isAdminReq, ownerName }) {
     const adminOnly = (req, res) => { if (isAdminReq(req)) return false; res.status(403).json({ error: 'Not available for your account.' }); return true; };
-    app.get('/api/invites', (req, res) => { if (adminOnly(req, res)) return; res.json(read().filter(live).map(pub)); });
+    app.get('/api/invites', (req, res) => {
+      if (adminOnly(req, res)) return;
+      if (req.query && String(req.query.recent) === '1') {
+        const since = now() - 7 * 24 * 3600 * 1000;
+        return res.json(read().filter(x => x.usedAt && x.usedAt >= since).sort((a, b) => b.usedAt - a.usedAt).map(pub));
+      }
+      res.json(read().filter(live).map(pub));
+    });
     app.post('/api/invites', (req, res) => {
       if (adminOnly(req, res)) return;
       const role = req.body && req.body.role;
