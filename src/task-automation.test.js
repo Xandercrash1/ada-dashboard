@@ -47,6 +47,18 @@ test('rule runs inline, once; running the same key again does nothing extra; ups
   assert.deepStrictEqual(rd('automation-queue.json'), []);
 });
 
+test('a completion older than the display log window is still remembered as done', () => {
+  reset(); const { store, auto, rd } = setup();
+  let runs = 0;
+  A.register('count-up', { onComplete: () => { runs++; } });
+  store.writeTasks([sched('a')]);
+  auto.completeLocked(store.readTasks(), store.readTasks()[0]);
+  assert.strictEqual(runs, 1);
+  fs.writeFileSync(path.join(store.DATA_DIR, 'automation-log.json'), '[]');   // the capped log has rolled over
+  assert.deepStrictEqual(auto.enqueue([{ key: 'count-up:a', rule: 'count-up', task: sched('a'), depth: 0 }]), []);
+  assert.deepStrictEqual(rd('automation-queue.json'), []);
+});
+
 test('a failing rule never undoes the completion; it retries with backoff and dead-letters after 5 tries with one ticket', () => {
   reset(); const { store, auto, rd, advance, deadOnes } = setup();
   let fail = true;

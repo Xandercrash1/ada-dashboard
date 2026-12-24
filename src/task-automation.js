@@ -46,9 +46,20 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
   const isAuto = (source) => String(source || '').startsWith('automation:');
   const log = (e) => write('automation-log.json', read('automation-log.json', []).concat({ at: now(), ...e }).slice(-1000));
 
+  // Done keys live in their own file ({ key: isoTime }, pruned after 90 days) so the capped display log can't make us forget.
+  const DONE_FILE = 'automation-done.json', DONE_KEEP_MS = 90 * 86400e3;
+  const readDone = () => { const d = read(DONE_FILE, {}); return d && typeof d === 'object' && !Array.isArray(d) ? d : {}; };
+  const markDone = (key) => {
+    const cutoff = Date.parse(now()) - DONE_KEEP_MS, d = readDone(), out = {};
+    for (const k of Object.keys(d)) if (Date.parse(d[k]) >= cutoff) out[k] = d[k];
+    out[key] = now();
+    write(DONE_FILE, out);
+  };
+  const doneKeys = () => new Set([...Object.keys(readDone()), ...read('automation-log.json', []).filter((l) => l.result === 'done').map((l) => l.key)]);
+
   function enqueue(jobs) {
     if (!jobs.length) return [];
-    const q = read('automation-queue.json', []), done = new Set(read('automation-log.json', []).filter((l) => l.result === 'done').map((l) => l.key));
+    const q = read('automation-queue.json', []), done = doneKeys();
     const keys = new Set(q.map((j) => j.key)), added = [];
     for (const j of jobs) {
       if (keys.has(j.key) || done.has(j.key)) continue;   // the same job can never be queued twice
@@ -88,6 +99,7 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
       const after = rule.onComplete(job.task, before, { source: `automation:${job.rule}`, origin: job.source, depth: job.depth, upsertAutoTask, today: engine.todayString(clock()), now: clock() });
       if (Array.isArray(after) && after !== before) store.writeTasks(after);
       drop();
+      markDone(job.key);
       log({ key: job.key, rule: job.rule, taskId: job.task.id, result: 'done', attempts: job.attempts + 1, source: job.source });
       return true;
     } catch (e) {
@@ -181,7 +193,7 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
     if (!job) return { error: `No dead job with id ${jobId}` };
     if (job.rule === 'loop-deploy') return { error: `${jobId} is a loop-deploy job: it is never retried, so a retry can't start a deploy.` };
     const q = read('automation-queue.json', []);
-    if (q.some((j) => j.key === job.key) || read('automation-log.json', []).some((l) => l.key === job.key && l.result === 'done')) return { error: `${job.key} is already queued or done.` };
+    if (q.some((j) => j.key === job.key) || doneKeys().has(job.key)) return { error: `${job.key} is already queued or done.` };
     const { why, deadAt, ticketed, lastError, ...rest } = job;
     const again = { ...rest, attempts: 0, nextAt: now(), confirmed: true };
     write('automation-queue.json', q.concat(again));   // queued first: a crash between the two writes can't lose it
