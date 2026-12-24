@@ -271,10 +271,37 @@ function createRateLimiter(maxAttempts = MAX_ATTEMPTS, lockoutMs = LOCKOUT_MS) {
 // ---------------------------------------------------------------------
 
 const ACCOUNT_MAX_ATTEMPTS = 20;
-const ACCOUNT_LOCKOUT_MS = 10 * 60 * 1000; // 10 minutes
+const ACCOUNT_LOCKOUT_MS = 60 * 1000;          // first lock, once the 20th failure lands: 1 minute
+const ACCOUNT_LOCKOUT_CAP_MS = 15 * 60 * 1000; // each further failure doubles it, up to 15 minutes
 
-function createAccountLimiter(maxAttempts = ACCOUNT_MAX_ATTEMPTS, lockoutMs = ACCOUNT_LOCKOUT_MS) {
-  return createRateLimiter(maxAttempts, lockoutMs);
+// Growing backoff instead of a fixed lock (fb-1798092923238): from the maxAttempts-th failure
+// the account locks for baseLockMs, and every further failure doubles that, capped at capMs.
+// The count forgets itself after capMs without a failure; a success clears it.
+// `now` is injectable so tests need no real waiting.
+function createAccountLimiter(maxAttempts = ACCOUNT_MAX_ATTEMPTS, baseLockMs = ACCOUNT_LOCKOUT_MS, capMs = ACCOUNT_LOCKOUT_CAP_MS, now = Date.now) {
+  const attempts = new Map(); // key -> { count, lastAt, lockedUntil }
+  const rec = (key) => attempts.get(key);
+  function isLocked(key) {
+    const r = rec(key);
+    return !!(r && r.lockedUntil && now() < r.lockedUntil);
+  }
+  function remainingLockMs(key) {
+    const r = rec(key);
+    return r && r.lockedUntil ? Math.max(0, r.lockedUntil - now()) : 0;
+  }
+  function recordFailure(key) {
+    const t = now();
+    let r = rec(key);
+    if (!r || t - r.lastAt > capMs + baseLockMs) r = { count: 0, lastAt: t, lockedUntil: 0 };
+    r.count += 1; r.lastAt = t;
+    if (r.count >= maxAttempts) {
+      const over = Math.min(r.count - maxAttempts, 30);
+      r.lockedUntil = t + Math.min(capMs, baseLockMs * Math.pow(2, over));
+    }
+    attempts.set(key, r);
+  }
+  function recordSuccess(key) { attempts.delete(key); }
+  return { isLocked, recordFailure, recordSuccess, remainingLockMs };
 }
 
 const accountKey = (username) => 'u:' + String(username || '').trim().toLowerCase();
@@ -566,18 +593,52 @@ function getClientIp(req) {
 }
 
 // ---------------------------------------------------------------------
+// Trusted device (fb-1798092923238). A successful login also sets a signed 90-day cookie naming
+// the user. A login attempt carrying a valid one for THAT username skips the per-account lock, so
+// strangers failing from other IPs can't keep the owner out. Per-IP limits still apply. Valid =
+// signature ok (key derived from the session secret, so a session cookie can't pass as one), not
+// expired, same username, and the user's password version unchanged (a reset ends it).
+// ---------------------------------------------------------------------
+const TRUSTED_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const TRUSTED_COOKIE = 'ada_trusted';
+const TRUSTED_COOKIE_TLS = '__Host-ada_trusted';
+const trustedSecret = (secret) => crypto.createHmac('sha256', secret).update('trusted-device').digest('hex');
+
+function makeTrustedToken(username, pv, secret, now = Date.now()) {
+  return signToken({ u: String(username).toLowerCase(), pv: pv || 0, iat: now, exp: now + TRUSTED_TTL_MS, r: b64url(crypto.randomBytes(12)) }, trustedSecret(secret));
+}
+
+function isTrustedDevice(req, username, pv, secret) {
+  const cookies = parseCookies(req);
+  for (const name of [TRUSTED_COOKIE_TLS, TRUSTED_COOKIE]) {
+    const t = cookies[name] && verifyToken(cookies[name], trustedSecret(secret));
+    if (t && t.u === String(username || '').trim().toLowerCase() && (t.pv || 0) === (pv || 0)
+        && typeof t.iat === 'number' && Date.now() - t.iat <= TRUSTED_TTL_MS) return true;
+  }
+  return false;
+}
+
+function buildTrustedCookieHeader(token, req) {
+  const tls = isRequestOverTLS(req);
+  const parts = [`${tls ? TRUSTED_COOKIE_TLS : TRUSTED_COOKIE}=${encodeURIComponent(token)}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${Math.floor(TRUSTED_TTL_MS / 1000)}`];
+  if (tls) parts.push('Secure');
+  return parts.join('; ');
+}
+
+// ---------------------------------------------------------------------
 // Password re-check for the console unlock (fb-1798092923111). Same verifier and the same two
 // limiters as /api/login, so a wrong guess here counts against the same lockouts.
 // verify(username, password) -> truthy when right. Returns { ok } or { ok:false, status, error }.
 // ---------------------------------------------------------------------
 function createPasswordChecker({ limiter, accountLimiter, verify }) {
-  return function checkPassword(ip, username, password) {
+  return function checkPassword(ip, username, password, opts) {
+    const trusted = !!(opts && opts.trusted);   // trusted device: the account lock neither blocks nor counts
     if (limiter.isLocked(ip)) return { ok: false, status: 429, error: `Too many failed attempts. Try again in ${Math.ceil(limiter.remainingLockMs(ip) / 1000)}s.` };
     const acct = accountKey(username);
-    if (accountLimiter.isLocked(acct)) return { ok: false, status: 429, error: `Too many failed attempts for this account. Try again in ${Math.ceil(accountLimiter.remainingLockMs(acct) / 1000)}s.` };
+    if (!trusted && accountLimiter.isLocked(acct)) return { ok: false, status: 429, error: `Too many failed attempts for this account. Try again in ${Math.ceil(accountLimiter.remainingLockMs(acct) / 1000)}s.` };
     if (typeof password !== 'string' || !password) return { ok: false, status: 400, error: 'Password required.' };
     if (!verify(username, password)) {
-      limiter.recordFailure(ip); accountLimiter.recordFailure(acct);
+      limiter.recordFailure(ip); if (!trusted) accountLimiter.recordFailure(acct);
       return { ok: false, status: 401, error: 'Incorrect password.' };
     }
     limiter.recordSuccess(ip); accountLimiter.recordSuccess(acct);
@@ -635,7 +696,9 @@ function mountAuth(app, options = {}) {
     }
 
     const acct = accountKey(users ? username : 'alex');
-    if (accountLimiter.isLocked(acct)) {
+    const target = users ? users.find(username) : { username: 'alex', pv: 0 };
+    const trusted = !!target && isTrustedDevice(req, target.username, target.pv || 0, getSecret());
+    if (!trusted && accountLimiter.isLocked(acct)) {
       const waitMs = accountLimiter.remainingLockMs(acct);
       return res.status(429).json({
         error: `Too many failed attempts for this account. Try again in ${Math.ceil(waitMs / 1000)}s.`,
@@ -645,7 +708,7 @@ function mountAuth(app, options = {}) {
     const user = users ? users.verify(username, password) : (verifyPassword(password, creds.salt, creds.passwordHash) ? { username: 'alex', pv: 0 } : null);
     if (!user) {
       limiter.recordFailure(ip);
-      accountLimiter.recordFailure(acct);
+      if (!trusted) accountLimiter.recordFailure(acct);   // a trusted device's typo never feeds the account lock
       return res.status(401).json({ error: users ? 'Incorrect username or password.' : 'Incorrect password.' });
     }
 
@@ -653,7 +716,7 @@ function mountAuth(app, options = {}) {
     accountLimiter.recordSuccess(acct);
     const now = Date.now();
     const token = signToken({ iat: now, exp: now + SESSION_TTL_MS, u: user.username, pv: user.pv || 0, sid: b64url(crypto.randomBytes(12)) }, getSecret());
-    res.setHeader('Set-Cookie', buildCookieHeader(token, req));
+    res.setHeader('Set-Cookie', [buildCookieHeader(token, req), buildTrustedCookieHeader(makeTrustedToken(user.username, user.pv || 0, getSecret(), now), req)]);
     res.json({ ok: true });
   });
 
@@ -671,7 +734,7 @@ function mountAuth(app, options = {}) {
     limiter, accountLimiter,
     verify: (u, pw) => (users ? users.verify(u, pw) : verifyPassword(pw, creds.salt, creds.passwordHash)),
   });
-  return { requireAuth, users, checkPassword };
+  return { requireAuth, users, checkPassword, isTrustedDevice: (req, username) => { const u = users ? users.find(username) : { username: 'alex', pv: 0 }; return !!u && isTrustedDevice(req, u.username, u.pv || 0, getSecret()); } };
 }
 
 // ---------------------------------------------------------------------
@@ -717,6 +780,11 @@ module.exports = { loginUrl,
   createPasswordChecker,
   createRateLimiter,
   createAccountLimiter,
+  makeTrustedToken,
+  isTrustedDevice,
+  TRUSTED_COOKIE,
+  TRUSTED_COOKIE_TLS,
+  TRUSTED_TTL_MS,
   createUserStore,
   mountAuth,
   resolveCredentialsPath,
