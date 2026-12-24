@@ -37,4 +37,8 @@ automation.register('money-autopay', { onComplete: require('./money').autopayRul
 // logs the money as income/refund on the Money page (src/money.js paybackRule). Safe to run twice (received = skipped).
 automation.register('money-payback', { onComplete: require('./money').paybackRule(require('./todo-store').DATA_DIR) });
 
+// VPS Claude sign-in renewal (VPS PM, 2026-12-24): checking off "CRITICAL: renew the VPS Claude sign-in ..." creates the next
+// one (due completion + 23 days) through upsertAutoTask (src/vps-claude-renewal.js). Safe to run twice (never duplicates).
+automation.register('vps-claude-renewal', { onComplete: require('./vps-claude-renewal').rule });
+
 module.exports = automation;
