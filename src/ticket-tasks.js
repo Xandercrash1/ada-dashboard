@@ -60,11 +60,14 @@ function create({ tickets, store, automation, upsertAutoTask, engine }) {
       const byId = new Map(list.map((t) => [t.id, t]));
       const stale = store.readTasks().filter((t) => t.autoKind === KIND && (() => { const tk = byId.get(t.autoKey); return !tk || isClosed(tk) || !tk.needsAlex; })());
       if (tickets.exists()) for (const t of stale) automation.resolveAuto(KIND, t.autoKey, { rule: RULE });   // no ticket file (e.g. mid-restore): close nothing
-      const touched = Object.keys(link).length + closeDone.length + unflag.length;
+      // The task we just resolved is finished: drop the link so a later re-flag is not mistaken for "task deleted".
+      const resolved = new Map(tickets.exists() ? stale.map((t) => [t.autoKey, t.id]) : []);
+      const touched = Object.keys(link).length + closeDone.length + unflag.length + resolved.size;
       if (touched) {
         tickets.mutate((items) => {
           const at = new Date().toISOString();
           for (const tk of items) {
+            if (resolved.has(tk.id) && tk.taskId === resolved.get(tk.id)) delete tk.taskId;
             if (link[tk.id]) { tk.taskId = link[tk.id]; tk.updatedAt = at; }
             if (isClosed(tk)) continue;
             if (closeDone.includes(tk.id)) {

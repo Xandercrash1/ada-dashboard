@@ -154,6 +154,20 @@ test('unflag closes the task but leaves the ticket open; flag again -> a fresh t
   assert.strictEqual(w.tickets.read()[0].status, 'new');
 });
 
+test('re-flag after the task was resolved by sync (not via update) makes a new task, not an unflag', () => {
+  const w = world();
+  const { item } = w.tickets.create({ type: 'bug', title: 'x', needsAlex: true });
+  w.sync(); const first = w.taskFor(item.id).id;
+  w.tickets.mutate((items) => { items[0].needsAlex = false; });   // card answered
+  w.sync();
+  assert.strictEqual(w.taskFor(item.id), undefined);
+  w.tickets.mutate((items) => { items[0].needsAlex = true; });    // follow-up question, taskId not cleared by the writer
+  const r = w.sync();
+  assert.strictEqual(r.unflagged, 0); assert.strictEqual(r.created, 1);
+  assert.strictEqual(w.tickets.read()[0].needsAlex, true);
+  assert.notStrictEqual(w.taskFor(item.id).id, first);
+});
+
 test('repair paths: a lost rule run still closes the ticket; a deleted task unflags instead of looping', () => {
   const w = world();
   const a = w.tickets.create({ type: 'bug', title: 'a', needsAlex: true }).item;
