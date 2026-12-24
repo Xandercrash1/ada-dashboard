@@ -246,7 +246,13 @@
     @keyframes typingBounce { 0%, 80%, 100% { transform: scale(0); opacity: 0.5; } 40% { transform: scale(1); opacity: 1; } }
     /* Phone home bar and notch: viewport-fit=cover draws edge to edge, so keep content clear of the insets (0 elsewhere). */
     body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
-    #mobile-nav { padding-bottom: calc(0.625rem + env(safe-area-inset-bottom, 0px)); }
+    #mobile-nav { padding-bottom: calc(0.625rem + env(safe-area-inset-bottom, 0px)); justify-content: flex-start; scroll-snap-type: x proximity; scrollbar-width: none; -ms-overflow-style: none; }
+    #mobile-nav::-webkit-scrollbar { display: none; }
+    #mobile-nav > button { flex: 1 0 64px; min-width: 64px; width: auto; scroll-snap-align: center; }
+    /* Fade at the right edge hints that more tabs are off-screen. */
+    #mobile-nav-fade { position: fixed; right: 0; bottom: 0; width: 28px; height: 3.5rem; z-index: 51; pointer-events: none;
+      background: linear-gradient(to right, transparent, rgba(15,15,20,0.95)); opacity: 0; transition: opacity .2s; }
+    #mobile-nav-fade.show { opacity: 1; }
     .fixed.inset-0.items-end { padding-bottom: env(safe-area-inset-bottom, 0px); } /* bottom sheets */
     @media (max-width: 767.98px) {
       body.pb-24 { padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
@@ -1028,6 +1034,18 @@
       <span>Server</span>
     </button>
   </nav>
+  <div id="mobile-nav-fade" class="md:hidden" aria-hidden="true"></div>
+  <script>
+    (function () {
+      var nav = document.getElementById('mobile-nav'), fade = document.getElementById('mobile-nav-fade');
+      if (!nav || !fade) return;
+      function upd() { fade.classList.toggle('show', nav.scrollWidth > nav.clientWidth + 1 && nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 4); }
+      nav.addEventListener('scroll', upd, { passive: true });
+      window.addEventListener('resize', upd);
+      if (window.MutationObserver) new MutationObserver(upd).observe(nav, { childList: true });
+      upd();
+    })();
+  </script>
 
   <!-- ADD TASK MODAL -->
   <div id="add-todo-modal" class="fixed inset-0 z-[1100] bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4">
@@ -1562,6 +1580,7 @@
       if (activeMobBtn) {
         activeMobBtn.classList.add('text-indigo-400', 'font-semibold');
         activeMobBtn.classList.remove('text-gray-400');
+        try { activeMobBtn.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (e) {}
       }
 
 
