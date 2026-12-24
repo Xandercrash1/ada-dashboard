@@ -7,6 +7,8 @@ const MAX_TASKS = 5;
 const STALE_MS = 30000;
 const PHOTO_MS = 120000;
 const WHEEL_MS = 250;   // a trackpad fires many wheel events per swipe
+const PHOTO_HOVER_MS = 400;   // pointer must rest on the photo this long before the wheel flips photos
+const PHOTO_PAUSE_MS = 250;   // ...and the wheel must have been quiet this long (lets page scrolling and momentum carry through)
 const IMAGE_RE = /\.(jpe?g|png|webp|gif|avif)$/i;
 
 const STYLE = `
@@ -224,6 +226,8 @@ class HomeView extends HTMLElement {
     this.r.ask.onclick = e => { if (e.target === this.r.ask) this.r.ask.close(); };   // the backdrop
     this.r.ago.onclick = () => { this.r.ask.close(); this.r.file.click(); };
     this.r.file.onchange = () => this.upload([...this.r.file.files]);
+    this.r.pick.addEventListener('mouseenter', () => this.enterPhoto());
+    this.r.pick.addEventListener('mouseleave', () => this.leavePhoto());
     this.r.pick.addEventListener('wheel', e => this.wheelPhoto(e), { passive: false });
     this.startPhotoTimer();
     // A phone or tablet left open comes back without a tab switch. closest(): other tabs hide a parent, not this element.
@@ -1032,10 +1036,21 @@ class HomeView extends HTMLElement {
   }
 
   // Scrolling over the photo steps through them. With one photo the page scrolls as usual.
+  // The wheel keeps scrolling the page until the pointer has rested on the box for HOVER_MS and the
+  // wheel has been quiet for PAUSE_MS; then it flips photos until the pointer leaves.
+  enterPhoto() { this.enteredAt = Date.now(); this.flipMode = false; }
+  leavePhoto() { this.enteredAt = null; this.flipMode = false; }
+
   wheelPhoto(e) {
     if (!this.photos || this.photos.length < 2 || !e.deltaY) return;
-    e.preventDefault();
     const now = Date.now();
+    const quietSince = now - (this.lastWheelAt === undefined ? -Infinity : this.lastWheelAt);
+    this.lastWheelAt = now;
+    if (!this.flipMode) {
+      if (this.enteredAt == null || now - this.enteredAt < PHOTO_HOVER_MS || quietSince < PHOTO_PAUSE_MS) return;
+      this.flipMode = true;
+    }
+    e.preventDefault();
     if (now - (this.wheelAt || 0) < WHEEL_MS) return;
     this.wheelAt = now;
     const n = this.photos.length;
