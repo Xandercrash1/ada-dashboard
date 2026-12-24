@@ -22,4 +22,21 @@ function rule(task, tasks, ctx) {
   return changed ? out : undefined;
 }
 
-module.exports = { rule };
+// Returns an error string when `waitsFor` names a task that doesn't exist, or when following the waitsFor chain from it
+// leads back to `selfId`; otherwise null. Empty waitsFor is fine. selfId may be null (a task being created).
+function check(tasks, selfId, waitsFor) {
+  if (!waitsFor) return null;
+  const byId = new Map((tasks || []).map((t) => [t.id, t]));
+  if (!byId.has(waitsFor)) return `waitsFor: no task with id "${waitsFor}"`;
+  const seen = new Set();
+  let cur = waitsFor;
+  while (cur && !seen.has(cur)) {
+    if (selfId && cur === selfId) return 'waitsFor would make a loop of tasks waiting on each other';
+    seen.add(cur);
+    const t = byId.get(cur);
+    cur = t ? t.waitsFor : null;
+  }
+  return null;
+}
+
+module.exports = { rule, check };

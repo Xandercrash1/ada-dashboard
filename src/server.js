@@ -4537,6 +4537,8 @@ app.post('/api/todo/tasks', (req, res) => {
   try {
     const { task, errors } = todoValidate.normalizeTask(req.body, null);
     if (errors) return res.status(400).json({ error: errors.join('; '), errors });
+    const waitsErr = require('./waits-for').check(todoStore.readTasks(), null, task.waitsFor);
+    if (waitsErr) return res.status(400).json({ error: waitsErr, errors: [waitsErr] });
     const shared = sharing.clean(req.body.sharedWith || [], { people: taskPeople(), item: { owner: ownerName(req) } });
     if (shared.error) return res.status(400).json({ error: shared.error });
     const nowIso = new Date().toISOString();
@@ -4570,6 +4572,10 @@ app.patch('/api/todo/tasks/:id', (req, res) => {
       if (idx === -1) { result = { status: 404, body: { error: 'Task not found' } }; return; }
       const { task, errors } = todoValidate.normalizeTask(req.body, tasks[idx]);
       if (errors) { result = { status: 400, body: { error: errors.join('; '), errors } }; return; }
+      if (task.waitsFor && task.waitsFor !== tasks[idx].waitsFor) {
+        const waitsErr = require('./waits-for').check(tasks, tasks[idx].id, task.waitsFor);
+        if (waitsErr) { result = { status: 400, body: { error: waitsErr, errors: [waitsErr] } }; return; }
+      }
       const next = { ...tasks[idx], ...task, tags: tasks[idx].tags || [] };
       const refused = sharing.change(req.user, next, req.body.sharedWith, taskPeople());
       if (refused) { result = { status: refused.status, body: { error: refused.error } }; return; }

@@ -103,6 +103,8 @@ function cmdAdd(args) {
 
   const { task, errors } = normalizeTask(raw, null);
   if (errors) return fail(args.json, errors.join('; '));
+  const waitsErr = require('./waits-for').check(store.readTasks(), null, task.waitsFor);
+  if (waitsErr) return fail(args.json, waitsErr);
 
   const nowIso = new Date().toISOString();
   const newTask = {
