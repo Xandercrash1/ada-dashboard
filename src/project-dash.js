@@ -356,6 +356,29 @@ function createDash(root) {
     },
   };
 
+  /** Unanswered queries across all projects, oldest first. `total` is the full count; `items` is capped. */
+  function pending(limit = 50) {
+    const all = [];
+    let names = [];
+    try { names = fs.readdirSync(root); } catch { /* no root yet */ }
+    for (const name of names) {
+      const m = /^(.+)\.json$/.exec(name);
+      if (!m || !SLUG_RE.test(m[1])) continue;
+      let s;
+      try { s = parseFile(m[1], path.join(root, name)).state; } catch { continue; }
+      for (const q of (s && Array.isArray(s.queries) ? s.queries : [])) {
+        if (!q || q.answer != null && q.answer !== '') continue;
+        if (q.answeredAt) continue;
+        all.push({ slug: m[1], id: q.id, question: String(q.q || '').slice(0, 300), createdAt: q.createdAt || null });
+      }
+    }
+    const t = (x) => (x.createdAt ? Date.parse(x.createdAt) || 0 : 0);
+    all.sort((a, b) => t(a) - t(b));
+    const now = Date.now();
+    const items = all.slice(0, Math.max(0, limit)).map((x) => ({ ...x, ageMs: x.createdAt ? Math.max(0, now - t(x)) : null }));
+    return { total: all.length, items };
+  }
+
   function mount(app, { isAdminReq }) {
     const adminOnly = (req, res, next) => (isAdminReq(req) ? next() : res.status(403).json({ error: 'Not available for your account.' }));
     const confirm = (req, res, next) => (req.get('X-Dash-Confirm') === '1' ? next() : res.status(400).json({ error: 'Missing X-Dash-Confirm header.' }));
@@ -365,6 +388,7 @@ function createDash(root) {
         res.status(known ? e.status : 500).json({ error: known ? e.message : 'The dashboard store could not be read.' });
       }
     };
+    app.get('/api/projects/dash/pending', adminOnly, guard(() => pending(50)));
     app.get('/api/projects/:slug/dash', adminOnly, guard((req) => read(req.params.slug)));
     app.post('/api/projects/:slug/dash/queries/:id/answer', adminOnly, confirm,
       guard((req) => answer(req.params.slug, req.params.id, req.body ? req.body.answer : undefined)));
@@ -372,7 +396,7 @@ function createDash(root) {
       guard((req) => tick(req.params.slug, req.params.id, req.body ? req.body.done : undefined)));
   }
 
-  return { read, exists, answer, tick, mount, ...api };
+  return { read, exists, answer, tick, pending, mount, ...api };
 }
 
 const DEFAULT_ROOT = process.env.PROJECT_DASH_DIR || path.join(__dirname, '../data/project-dash');

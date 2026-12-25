@@ -44,6 +44,30 @@ test('read flags a backup-copy load and an update heals it', () => {
   assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8'))._recovered, undefined);
 });
 
+test('pending lists unanswered queries across projects, oldest first, capped', () => {
+  const root = tmpRoot();
+  const d = createDash(root);
+  d.init('aaa', 'test');
+  d.init('bbb', 'test');
+  const q1 = d.ask('aaa', { q: 'first?' });
+  d.ask('bbb', { q: 'second?' });
+  const q3 = d.ask('aaa', { q: 'third?' });
+  d.answer('aaa', q1.id, 'yes');
+  // make ordering deterministic: backdate bbb's question
+  const f = path.join(root, 'bbb.json');
+  const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+  s.queries[0].createdAt = '2020-01-01T00:00:00.000Z';
+  fs.writeFileSync(f, JSON.stringify(s));
+  const p = d.pending();
+  assert.strictEqual(p.total, 2);
+  assert.deepStrictEqual(p.items.map((x) => x.slug), ['bbb', 'aaa']);
+  assert.strictEqual(p.items[1].id, q3.id);
+  assert.ok(p.items[0].ageMs > p.items[1].ageMs);
+  const capped = d.pending(1);
+  assert.strictEqual(capped.total, 2);
+  assert.strictEqual(capped.items.length, 1);
+});
+
 test('corrupt file with no backup gives a clear error naming the project', () => {
   const root = tmpRoot();
   const d = createDash(root);

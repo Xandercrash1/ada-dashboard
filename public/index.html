@@ -96,6 +96,7 @@
   <script src="/task-move.js"></script><!-- "Move to" date menu for tasks (fb-1796873579826) -->
   <script src="/event-form.js"></script><!-- Home "Add event" form -> request body -->
   <script src="projects-tab.js" defer></script><!-- One Ada: Projects tab -->
+  <script src="pending-questions.js" defer></script><!-- Unanswered project questions: badge + chat link -->
   <script src="nutrition-tab.js" defer></script><!-- Nutrition tab (admin + 303) -->
   <script src="kitchen-tab.js" defer></script><!-- Kitchen tab (prototype, 2026-11-24) -->
   <script src="subscriptions-tab.js" defer></script><!-- Subscriptions page (admin only) -->
@@ -740,7 +741,7 @@
 
           <!-- RIGHT COLUMN: INTERACTIVE AGENT CHAT & TOOL EXECUTION -->
           <div id="agent-right-pane" class="lg:col-span-8 bg-dark-card border border-dark-border rounded-2xl flex flex-col h-[650px] shadow-lg overflow-hidden transition-all">
-            
+            <a id="pending-questions-link" href="#projects" class="hidden flex-shrink-0 px-4 py-1.5 text-[11px] bg-amber-950/60 text-amber-300 border-b border-amber-800 hover:text-amber-200"></a>
             <!-- Chat Header -->
             <div class="p-4 border-b border-dark-border flex items-center justify-between bg-dark-bg/80 backdrop-blur-sm flex-shrink-0">
               <div class="flex items-center gap-3">
