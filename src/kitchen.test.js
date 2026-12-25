@@ -205,6 +205,38 @@ test('assistant: block applied by the server, a cook with something missing turn
   } finally { s.close(); }
 });
 
+test('assistant: a message orphaned by a restart gets one notice and one refund; failed jobs and answered chats are untouched', async () => {
+  const refunds = [];
+  const limits = { limits: { coach: 20 }, take: () => true, refund: (u, k) => refunds.push(k), left: () => ({ unlimited: true }) };
+  let fail = false;
+  const { k, s, call } = server({ limits, runAssistant: async () => { if (fail) throw new Error('boom'); return 'Hi.'; } });
+  const seed = (chat) => { const d = k.load('house'); d.chats.alex = chat; k.save('house', d); };
+  try {
+    seed([{ role: 'user', content: 'hello', at: NOW.toISOString() }]);
+    let r = await call('GET', '/assistant');
+    assert.strictEqual(r.body.messages.length, 2);
+    assert.match(r.body.messages[1].content, /interrupted by a restart/);
+    assert.deepStrictEqual(refunds, ['coach']);
+    r = await call('GET', '/assistant');
+    assert.strictEqual(r.body.messages.length, 2);
+    assert.strictEqual(refunds.length, 1);
+    // answered chat: untouched
+    seed([{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }]);
+    r = await call('GET', '/assistant');
+    assert.strictEqual(r.body.messages.length, 2);
+    assert.strictEqual(refunds.length, 1);
+    // a job that failed already refunded itself: no restart notice, no second refund
+    seed([]);
+    fail = true;
+    await call('POST', '/assistant', { message: 'x' });
+    for (let i = 0; i < 50; i++) { const st = await call('GET', '/assistant/status'); if (st.body.state !== 'running') break; await new Promise((ok) => setTimeout(ok, 20)); }
+    assert.strictEqual(refunds.length, 2);
+    r = await call('GET', '/assistant');
+    assert.strictEqual(r.body.messages.length, 1);
+    assert.strictEqual(refunds.length, 2);
+  } finally { s.close(); }
+});
+
 test('0.1.1: model only when no date and no keyword; late answers land; fixes logged; review suggests, approve adds a keyword', async () => {
   const asked = [];
   let slow = false;

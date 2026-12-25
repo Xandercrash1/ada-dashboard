@@ -569,7 +569,17 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       res.json({ state: stateView(load(user), req) });
     }));
 
-    router.get('/assistant', guard((req, res, user) => { const j = running.get(req.kWho); res.json({ messages: chatOf(load(user), req.kWho), busy: !!(j && j.state === 'running'), limit: limitLeft(req) }); }));
+    router.get('/assistant', guard((req, res, user) => {
+      const j = running.get(req.kWho), d = load(user), chat = chatOf(d, req.kWho), last = chat[chat.length - 1];
+      // The job lives only in memory: a user message with no reply and no job means a restart ate it. Tell them once, refund once.
+      if (!j && last && last.role === 'user' && !last.refunded) {
+        last.refunded = true;
+        chat.push({ role: 'assistant', content: "That message was interrupted by a restart, so it wasn't answered. Please send it again.", done: [], problems: [], at: clock().toISOString() });
+        save(user, d);
+        if (limits) limits.refund(req.user, 'coach');
+      }
+      res.json({ messages: chat, busy: !!(j && j.state === 'running'), limit: limitLeft(req) });
+    }));
     router.post('/assistant', guard((req, res, user) => {
       const msg = text(body(req).message, MAX.message, 'Message');
       const who = req.kWho, j = running.get(who);
@@ -597,6 +607,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       }).catch((e) => {
         console.error('[kitchen] assistant failed:', e && e.message);
         if (limits) limits.refund(req.user, 'coach');
+        try { const f = load(user), c = chatOf(f, who), l = c[c.length - 1]; if (l && l.role === 'user') { l.refunded = true; save(user, f); } } catch (_) { /* best effort */ }
         job.state = 'failed'; job.error = 'The assistant could not answer just now. That message was not counted. Try again in a minute.';
       });
       res.status(202).json({ ok: true });
