@@ -36,6 +36,7 @@ const { sendMail } = require('./mailer');
 
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 const MAX_PENDING = 5;
+const PENDING_TTL_MS = 24 * 3600 * 1000;   // a pending request older than this is 'expired'
 const ENROLL_LIMIT_PER_HOUR = 10;   // per client IP, failed or not
 const COMMENT_PREFIX = 'ada-';
 
@@ -177,6 +178,23 @@ function create(opts) {
     return list.length > ENROLL_LIMIT_PER_HOUR;
   }
 
+  /** Marks pending requests older than PENDING_TTL_MS as 'expired'. Returns true if anything changed. */
+  function sweepExpired(d, now = Date.now()) {
+    let changed = false;
+    for (const x of d.devices) {
+      if (x.status === 'pending' && now - Date.parse(x.requestedAt) > PENDING_TTL_MS) {
+        x.status = 'expired'; x.decidedAt = new Date(now).toISOString(); changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function listDevices() {
+    const d = store.read();
+    if (sweepExpired(d)) store.write(d);
+    return d.devices.map(publicView);
+  }
+
   function mintToken() {
     const token = randomId(24), d = store.read();
     d.tokens.push({ hash: sha256(token), expiresAt: Date.now() + TOKEN_TTL_MS });
@@ -192,8 +210,12 @@ function create(opts) {
     const d = store.read(), now = Date.now(), h = sha256(token || '');
     const t = d.tokens.find((x) => safeEqualHex(x.hash, h));
     if (!t || t.usedAt || t.expiresAt <= now) return { status: 401, body: { error: 'Enrollment token invalid, used or expired. Generate a new one on the start-up page.' } };
-    t.usedAt = now;   // burned before anything else can fail
-    if (d.devices.filter((x) => x.status === 'pending').length >= MAX_PENDING) { store.write(d); return { status: 429, body: { error: 'Too many pending devices; approve or deny some first.' } }; }
+    sweepExpired(d, now);
+    if (d.devices.filter((x) => x.status === 'pending').length >= MAX_PENDING) {
+      store.write(d);   // persists the sweep; the token stays unused so the refusal doesn't waste it
+      return { status: 429, body: { error: 'Too many pending devices; approve or deny some first.' } };
+    }
+    t.usedAt = now;
     const pollSecret = randomId(24);
     const dev = {
       id: randomId(12), hostname: host, b64: key.b64, fingerprint: key.fingerprint, status: 'pending',
@@ -223,7 +245,9 @@ function create(opts) {
   }
 
   function decide(id, action) {
-    const d = store.read(), dev = d.devices.find((x) => x.id === id);
+    const d = store.read();
+    if (sweepExpired(d)) store.write(d);
+    const dev = d.devices.find((x) => x.id === id);
     if (!dev) return { status: 404, body: { error: 'Unknown device.' } };
     const now = new Date().toISOString();
     if (action === 'approve') {
@@ -302,7 +326,7 @@ if (ok) ok.onclick = () => act('approve'); if (no) no.onclick = () => act('deny'
     // A custom header blocks cross-site POSTs (same pattern as X-Promote-Confirm).
     const confirmHeader = (req, res, next) => (req.get('X-Device-Confirm') === '1' ? next() : res.status(400).json({ error: 'Missing X-Device-Confirm header.' }));
     app.post('/api/devices/enroll-token', adminOnly, confirmHeader, (req, res) => res.json(mintToken()));
-    app.get('/api/devices', adminOnly, (req, res) => res.json(store.read().devices.map(publicView)));
+    app.get('/api/devices', adminOnly, (req, res) => res.json(listDevices()));
     app.post('/api/devices/:id/:action(approve|deny|revoke)', adminOnly, confirmHeader, (req, res) => {
       try { const r = decide(req.params.id, req.params.action); res.status(r.status).json(r.body); }
       catch (e) { res.status(500).json({ error: e.message }); }
@@ -316,7 +340,7 @@ if (ok) ok.onclick = () => act('approve'); if (no) no.onclick = () => act('deny'
     });
   }
 
-  return { mountPublic, mountAdmin, mintToken, enroll, poll, decide, keysFile, _store: store };
+  return { mountPublic, mountAdmin, mintToken, enroll, poll, decide, listDevices, keysFile, _store: store };
 }
 
 module.exports = { create, parseEd25519, sanitizeHostname, addKey, removeKey, COMMENT_PREFIX };

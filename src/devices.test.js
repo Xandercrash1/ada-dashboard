@@ -142,6 +142,40 @@ fs.writeFileSync(keysFile, STATIC + '\n', { mode: 0o600 });   // reset for the s
   assert.ok(!raw.includes(pollSecret) && !raw.includes(token));
   ok('store holds only hashes of tokens and poll secrets');
 
+  // stale pending requests expire and don't block new ones
+  {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'devices-exp-'));
+    const s2 = devices.create({ dataDir: dir2, isLive: false, keysFile: path.join(dir2, 'keys'), baseUrl: 'https://example.test', mail: async () => ({ ok: true }) });
+    const old = new Date(Date.now() - 25 * 3600e3).toISOString();
+    const seed = (n, requestedAt) => {
+      const st = s2._store.read();
+      for (let i = 0; i < n; i++) st.devices.push({ id: `dev${requestedAt.slice(0, 4)}${st.devices.length}xxxx`, hostname: 'h', b64: 'x', fingerprint: 'f', status: 'pending', pollHash: 'aa', requestedAt });
+      s2._store.write(st);
+    };
+    seed(5, old);
+    const staleId = s2._store.read().devices[0].id;
+    let e = await s2.enroll({ token: s2.mintToken().token, hostname: 'fresh', pubkey: K1, ip: '3.3.3.3' });
+    assert.strictEqual(e.status, 201);
+    assert.strictEqual(s2.decide(staleId, 'approve').status, 409);
+    assert.ok(s2.listDevices().filter((x) => x.status === 'expired').length === 5);
+    ok('stale pending requests expire; enroll succeeds; approve on expired is 409');
+
+    // full cap of fresh pending requests: refused, token stays usable
+    const fresh = new Date().toISOString();
+    seed(4, fresh);   // plus the one just enrolled = 5 fresh pending
+    const tk = s2.mintToken().token;
+    e = await s2.enroll({ token: tk, hostname: 'blocked', pubkey: K2, ip: '3.3.3.3' });
+    assert.strictEqual(e.status, 429);
+    const stored = s2._store.read();
+    assert.ok(!stored.tokens.some((t) => t.usedAt), 'token not burned');
+    stored.devices.forEach((x) => { if (x.status === 'pending') x.status = 'denied'; });
+    s2._store.write(stored);
+    e = await s2.enroll({ token: tk, hostname: 'blocked', pubkey: K2, ip: '3.3.3.3' });
+    assert.strictEqual(e.status, 201);
+    ok('pending cap refusal leaves the token unused');
+    fs.rmSync(dir2, { recursive: true, force: true });
+  }
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`all ${n} passed`);
 })().catch((e) => { console.error(e); process.exit(1); });
