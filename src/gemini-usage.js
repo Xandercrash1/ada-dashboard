@@ -19,13 +19,24 @@ const num = (x) => (Number.isFinite(x) && x > 0 ? Math.floor(x) : 0);
 
 function create({ file = DEFAULT_FILE, now = () => new Date() } = {}) {
   function load() {
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { return { days: {} }; } // missing/unreadable: start empty
     try {
-      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const j = JSON.parse(raw);
       return j && typeof j.days === 'object' && j.days ? j : { days: {} };
-    } catch { return { days: {} }; }
+    } catch {
+      // Damaged file: keep it aside so the next save can't destroy the old counts.
+      try {
+        const bad = `${file}.bad-${Date.now()}`;
+        fs.renameSync(file, bad);
+        try { fs.chmodSync(bad, 0o600); } catch { /* best effort */ }
+        console.error(`gemini-usage: could not parse ${file}; moved it to ${bad}`);
+      } catch { /* never throw */ }
+      return { days: {} };
+    }
   }
   function save(doc) {
-    const tmp = `${file}.${process.pid}.tmp`;
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(doc), { mode: 0o600 });
     fs.renameSync(tmp, file);
     try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }

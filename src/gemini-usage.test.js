@@ -40,6 +40,22 @@ test('a write failure is swallowed', () => {
   assert.doesNotThrow(() => c.record('m', 'ok'));
   assert.doesNotThrow(() => c.summary());
 });
+test('a damaged file is kept as .bad-<ts>, and a missing file makes none', () => {
+  const f = tmp(); const dir = path.dirname(f);
+  const c = u.create({ file: f, now: () => new Date('2026-11-27T15:00:00Z') });
+  const origErr = console.error; console.error = () => {};
+  try {
+    c.record('m', 'ok');
+    assert.equal(fs.readdirSync(dir).filter((n) => n.includes('.bad-')).length, 0);
+    fs.writeFileSync(f, '{garbage');
+    assert.doesNotThrow(() => c.record('m', 'ok'));
+  } finally { console.error = origErr; }
+  const bad = fs.readdirSync(dir).filter((n) => n.includes('.bad-'));
+  assert.equal(bad.length, 1);
+  assert.equal(fs.readFileSync(path.join(dir, bad[0]), 'utf8'), '{garbage');
+  assert.equal(fs.statSync(path.join(dir, bad[0])).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).days['2026-11-27'].m.calls, 1);
+});
 test('endpoint is admin-walled in server.js', () => {
   const s = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
   const i = s.indexOf("app.get('/api/gemini-usage'");
