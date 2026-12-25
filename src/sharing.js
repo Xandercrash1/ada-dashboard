@@ -9,13 +9,18 @@ const MAX = 30;
 
 const ownerOf = (item) => (item && item.owner) || 'alex';
 
+// Task tags that are labels, not people ('blocked', 'until …'). Only usernames and role
+// targets count as sharing tags.
+const NON_PERSON_TAGS = ['blocked'];
+const isShareTag = (x) => typeof x === 'string' && !NON_PERSON_TAGS.includes(x) && (ROLE_TARGETS.includes(x) || USER_RE.test(x));
+
 // The stored list, plus the older forms: `shared: true` (pages) and `share: true`
 // (builder projects) meant every 303 account; `tags` on tasks were usernames.
 function listOf(item) {
   if (!item) return [];
   const out = Array.isArray(item.sharedWith) ? item.sharedWith.filter(x => typeof x === 'string') : [];
   if (item.shared === true || item.share === true) out.push('@303');
-  if (Array.isArray(item.tags)) out.push(...item.tags.filter(x => typeof x === 'string'));
+  if (Array.isArray(item.tags)) out.push(...item.tags.filter(isShareTag));
   const own = ownerOf(item);
   return [...new Set(out)].filter(x => x !== own);
 }
@@ -68,7 +73,7 @@ function change(user, item, raw, people) {
   if (!canShare(user, item)) return { status: 403, error: 'Only the person who made this can share it.' };
   item.sharedWith = r.list;
   delete item.shared; delete item.share;
-  if (Array.isArray(item.tags)) item.tags = [];
+  if (Array.isArray(item.tags)) item.tags = item.tags.filter(x => !isShareTag(x));
   return null;
 }
 
