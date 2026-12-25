@@ -214,3 +214,21 @@ test('ai-limits: Eastern days, saved to disk, admins unlimited', () => {
   assert.strictEqual(a.left(ann).designer.used, 0);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('ai-limits: a refund for an earlier day does not touch today', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-'));
+  let now = new Date('2026-11-11T04:59:00Z');   // 11:59pm Eastern on the 10th
+  const L = require('./ai-limits');
+  const a = L.create({ dataDir: dir, limits: { designer: 5 }, clock: () => now });
+  const ann = { username: 'ann', role: '303' };
+  const old = a.take(ann, 'designer');
+  assert.ok(old);
+  now = new Date('2026-11-11T05:01:00Z');
+  const fresh = a.take(ann, 'designer');
+  assert.notStrictEqual(fresh, old);
+  a.refund(ann, 'designer', old);
+  assert.strictEqual(a.left(ann).designer.used, 1);
+  a.refund(ann, 'designer', fresh);   // same day still works
+  assert.strictEqual(a.left(ann).designer.used, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

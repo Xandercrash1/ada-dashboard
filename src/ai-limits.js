@@ -24,7 +24,8 @@ function create({ dataDir, limits = LIMITS, clock = () => new Date() }) {
   const save = (d) => { const tmp = `${file}.${process.pid}.${Date.now()}.tmp`; fs.writeFileSync(tmp, JSON.stringify(d)); fs.renameSync(tmp, file); };
   const unlimited = (user) => !user || user.role === 'admin';
 
-  // Uses one turn. False when the person has none left today.
+  // Uses one turn. False when the person has none left today; otherwise a truthy
+  // token (the day string, or true for admins) that can be passed to refund().
   function take(user, kind) {
     if (unlimited(user)) return true;
     const d = load();
@@ -32,12 +33,14 @@ function create({ dataDir, limits = LIMITS, clock = () => new Date() }) {
     if ((mine[kind] || 0) >= limits[kind]) return false;
     mine[kind] = (mine[kind] || 0) + 1;
     save(d);
-    return true;
+    return d.day;
   }
 
-  // Hands a turn back, e.g. when a site build fails.
-  function refund(user, kind) {
+  // Hands a turn back, e.g. when a site build fails. If `day` is given and isn't
+  // today, the turn belonged to an earlier day, so nothing is handed back.
+  function refund(user, kind, day) {
     if (unlimited(user)) return;
+    if (typeof day === 'string' && day !== today(clock())) return;
     const d = load();
     const mine = d.counts[user.username];
     if (!mine || !mine[kind]) return;

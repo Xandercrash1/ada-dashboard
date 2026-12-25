@@ -293,7 +293,8 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
     const running = [...jobs.values()].filter((j) => j.state === 'writing');
     if (running.some((j) => j.owner === who)) throw refuse('Ada is already building something for you. Try again when that finishes.');
     if (running.length >= MAX_RUNNING) throw refuse('Ada is busy building other sites. Try again in a couple of minutes.');
-    if (!limits.take(user, 'site')) throw refuse(`That's all ${limits.limits.site} site builds for today. They come back at midnight. You can still type on a page yourself.`);
+    const turn = limits.take(user, 'site');
+    if (!turn) throw refuse(`That's all ${limits.limits.site} site builds for today. They come back at midnight. You can still type on a page yourself.`);
     jobs.set(p.id, { state: 'writing', owner: who });
     run(prompt).then((stdout) => {
       const html = parseSite(stdout);
@@ -303,7 +304,7 @@ function create({ dataDir, run = runClaude, projectContext = () => null, limits 
       jobs.delete(p.id);
     }).catch((e) => {
       console.error('[user-projects] build failed:', e.message);
-      limits.refund(user, 'site');
+      limits.refund(user, 'site', turn);
       jobs.set(p.id, { state: 'failed', owner: who, error: 'Ada could not build that just now. Try again, or change the wording a little.' });
     });
   }
