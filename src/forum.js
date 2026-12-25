@@ -83,7 +83,20 @@ function createForum(root) {
 
   // --- events -------------------------------------------------------------------------------
   const line = (ev) => JSON.stringify(ev) + '\n';
-  function append(file, ev) { fs.appendFileSync(file, line(ev), { flag: 'a' }); }   // ONE write per event
+  // True when the file ends mid-line (a crash/full disk left a torn last line with no newline).
+  function lacksFinalNewline(file) {
+    let fd;
+    try { fd = fs.openSync(file, 'r'); } catch { return false; }
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (!size) return false;
+      const b = Buffer.alloc(1);
+      fs.readSync(fd, b, 0, 1, size - 1);
+      return b[0] !== 0x0a;
+    } finally { fs.closeSync(fd); }
+  }
+  // ONE write per event; a leading '\n' keeps a torn last line from swallowing this event.
+  function append(file, ev) { fs.appendFileSync(file, (lacksFinalNewline(file) ? '\n' : '') + line(ev), { flag: 'a' }); }
 
   function fold(slug, nn, text) {
     let t = null, bad = 0;
