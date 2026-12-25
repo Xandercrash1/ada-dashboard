@@ -27,13 +27,25 @@ function attrOk(k, v) {
   const p = ATTR_PATTERNS[k];
   return p ? p.test(v) : GENERIC.test(v);
 }
-function restrictWidgetHtml(html) {
-  const m = /^\s*<(ada-[a-z-]+)((?:\s+[a-z][a-z0-9-]*="[^"<>]*")*)\s*>\s*<\/\1>\s*$/.exec(String(html || ''));
-  if (!m || !SAFE_WIDGET_TAGS[m[1]]) return '';
+// Same filtering as restrictWidgetHtml, but also says what was lost:
+// { html, removed: [attribute names], rejected: bool, warning: string ('' when nothing was lost) }
+function checkWidgetHtml(html) {
+  const src = String(html || '');
+  const m = /^\s*<(ada-[a-z-]+)((?:\s+[a-z][a-z0-9-]*="[^"<>]*")*)\s*>\s*<\/\1>\s*$/.exec(src);
+  if (!m || !SAFE_WIDGET_TAGS[m[1]]) {
+    const warning = src.trim() ? (m ? `<${m[1]}> is not allowed` : 'That widget HTML is not allowed') : '';
+    return { html: '', removed: [], rejected: !!warning, warning };
+  }
   const allowed = new Set([...SAFE_WIDGET_TAGS[m[1]], 'theme', 'accent']);
-  const attrs = [...m[2].matchAll(/([a-z][a-z0-9-]*)="([^"<>]*)"/g)]
-    .filter(([, k, v]) => allowed.has(k) && attrOk(k, v))
-    .map(([, k, v]) => `${k}="${v}"`);
-  return `<${m[1]}${attrs.length ? ' ' + attrs.join(' ') : ''}></${m[1]}>`;
+  const kept = [], removed = [];
+  for (const [, k, v] of m[2].matchAll(/([a-z][a-z0-9-]*)="([^"<>]*)"/g)) {
+    if (allowed.has(k) && attrOk(k, v)) kept.push(`${k}="${v}"`); else removed.push(k);
+  }
+  const out = `<${m[1]}${kept.length ? ' ' + kept.join(' ') : ''}></${m[1]}>`;
+  const warning = removed.length ? `Removed ${removed.join(', ')} from <${m[1]}> (not allowed or has unsupported characters)` : '';
+  return { html: out, removed, rejected: false, warning };
 }
-module.exports = { SAFE_WIDGET_TAGS, restrictWidgetHtml, attrOk };
+function restrictWidgetHtml(html) {
+  return checkWidgetHtml(html).html;
+}
+module.exports = { SAFE_WIDGET_TAGS, restrictWidgetHtml, checkWidgetHtml, attrOk };

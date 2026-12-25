@@ -1969,9 +1969,12 @@ app.post('/api/pages/:id/content', (req, res) => {
 app.post('/api/widgets/sanitize', (req, res) => {
   const w = req.body && req.body.widget;
   const clean = isAdminReq(req) ? sanitizeHomepageWidget(w, 0) : restrictWidget(w, 0);
-  if (!clean) return res.status(400).json({ error: isAdminReq(req) ? 'Not a widget — it needs at least a title or html.' : 'That widget is not available on your account.' });
+  const check = !isAdminReq(req) && w && typeof w.html === 'string' ? require('./widget-html').checkWidgetHtml(w.html) : null;
+  if (!clean) return res.status(400).json({ error: isAdminReq(req) ? 'Not a widget — it needs at least a title or html.' : (check && check.warning ? check.warning + '.' : 'That widget is not available on your account.') });
   clean.id = 'widget-' + Date.now() + Math.floor(Math.random() * 1000);
-  res.json({ widget: JSON.parse(JSON.stringify(clean)) }); // drops undefined keys
+  const body = { widget: JSON.parse(JSON.stringify(clean)) }; // drops undefined keys
+  if (check && check.warning) body.warning = check.warning;
+  res.json(body);
 });
 
 // --- 5. INTERACTIVE AGENT SESSIONS & CONVERSATION ENGINE ---

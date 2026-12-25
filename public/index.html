@@ -2962,6 +2962,7 @@
       renderHomepage();
       await saveHomepageDoc();
       showBuilderToast('Widget imported');
+      if (data.warning) showAppToast(data.warning, 'warn');
     }
 
     async function loadAgentSessions() {
