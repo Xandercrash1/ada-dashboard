@@ -206,13 +206,20 @@ function createForum(root) {
 
   function newPostId() { return 'p' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'); }
 
-  function addPost(slug, nn, author, body, extra = {}) {
+  // The *Unlocked versions assume the caller already holds the forum lock (it is not re-entrant).
+  function addPostUnlocked(slug, nn, author, body, extra = {}) {
     nn = checkNn(nn); cleanAuthor(author);
     body = cleanText(body, MAX_BODY, 'Reply', true);
     requireOpen(slug, nn);
     const ev = { type: 'post', id: newPostId(), author, ts: nowIso(), body, ...extra };
     append(fileOf(slug, nn), ev);
     return ev;
+  }
+
+  function addPost(slug, nn, author, body, extra = {}) {
+    nn = checkNn(nn); cleanAuthor(author);
+    body = cleanText(body, MAX_BODY, 'Reply', true);
+    return withLock(slug, () => addPostUnlocked(slug, nn, author, body, extra));
   }
 
   /**
@@ -226,11 +233,21 @@ function createForum(root) {
       const t = readThread(slug, nn);
       if (!t) throw new ForumError(404, `No thread ${pad(nn)} in ${slug}.`);
       if (!t.pending) throw new ForumError(409, `Thread ${pad(nn)} is not waiting on Claude (already answered or closed).`);
-      return addPost(slug, nn, 'claude', body);
+      return addPostUnlocked(slug, nn, 'claude', body);
     });
   }
 
   function closeThread(slug, nn, author, note = '') {
+    nn = checkNn(nn); cleanAuthor(author);
+    return withLock(slug, () => closeThreadUnlocked(slug, nn, author, note));
+  }
+
+  function reopenThread(slug, nn, author, note = '') {
+    nn = checkNn(nn); cleanAuthor(author);
+    return withLock(slug, () => reopenThreadUnlocked(slug, nn, author, note));
+  }
+
+  function closeThreadUnlocked(slug, nn, author, note = '') {
     nn = checkNn(nn); cleanAuthor(author);
     const t = readThread(slug, nn);
     if (!t) throw new ForumError(404, `No thread ${pad(nn)} in ${slug}.`);
@@ -240,7 +257,7 @@ function createForum(root) {
     return ev;
   }
 
-  function reopenThread(slug, nn, author, note = '') {
+  function reopenThreadUnlocked(slug, nn, author, note = '') {
     nn = checkNn(nn); cleanAuthor(author);
     const t = readThread(slug, nn);
     if (!t) throw new ForumError(404, `No thread ${pad(nn)} in ${slug}.`);
@@ -258,22 +275,24 @@ function createForum(root) {
   function submitBatch(slug, replies) {
     if (!Array.isArray(replies) || !replies.length) throw new ForumError(400, 'Nothing to submit.');
     if (replies.length > MAX_BATCH) throw new ForumError(413, 'Too many replies in one submit.');
-    const clean = [];
-    for (const r of replies) {
-      const body = cleanText(r && r.body, MAX_BODY, 'A reply', false);
-      if (!body) continue;
-      const nn = checkNn(r && r.nn);
-      requireOpen(slug, nn);
-      clean.push({ nn, body });
-    }
-    if (!clean.length) throw new ForumError(400, 'Nothing to submit.');
-    const posted = [], closed = [];
-    for (const r of clean) {
-      const ev = addPost(slug, r.nn, 'alex', r.body);
-      posted.push({ nn: r.nn, id: ev.id });
-      if (CLOSED_RE.test(r.body) && readThread(slug, r.nn).status === 'open') { closeThread(slug, r.nn, 'alex', 'CLOSED in reply'); closed.push(r.nn); }
-    }
-    return { ok: true, count: posted.length, posted, closed };
+    return withLock(slug, () => {
+      const clean = [];
+      for (const r of replies) {
+        const body = cleanText(r && r.body, MAX_BODY, 'A reply', false);
+        if (!body) continue;
+        const nn = checkNn(r && r.nn);
+        requireOpen(slug, nn);
+        clean.push({ nn, body });
+      }
+      if (!clean.length) throw new ForumError(400, 'Nothing to submit.');
+      const posted = [], closed = [];
+      for (const r of clean) {
+        const ev = addPostUnlocked(slug, r.nn, 'alex', r.body);
+        posted.push({ nn: r.nn, id: ev.id });
+        if (CLOSED_RE.test(r.body) && readThread(slug, r.nn).status === 'open') { closeThreadUnlocked(slug, r.nn, 'alex', 'CLOSED in reply'); closed.push(r.nn); }
+      }
+      return { ok: true, count: posted.length, posted, closed };
+    });
   }
 
   // --- the polling loop's view ---------------------------------------------------------------
