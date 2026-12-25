@@ -21,6 +21,25 @@ test('the default: AdaOne reaches AdaTwo; a session on AdaOne picks up both', ()
   assert.deepStrictEqual(reach.reachable(d, 'toaster'), ['toaster']);
 });
 
+test('a damaged file is never overwritten by add() or ensureSetupTasks()', () => {
+  const d = tmp(); const f = path.join(d, 'device-reach.json');
+  fs.writeFileSync(f, '{ "adaone": ["adatwo"], "_asked": [');
+  assert.strictEqual(reach.add(d, 'mac', 'adatwo'), false);
+  const store = fakeStore();
+  reach.ensureSetupTasks({ dataDir: d, store, upsertAutoTask, engine });
+  assert.strictEqual(store.readTasks().length, 0);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), '{ "adaone": ["adatwo"], "_asked": [');
+  assert.deepStrictEqual(reach.reachable(d, 'adaone'), ['adaone', 'adatwo']);
+});
+
+test('a valid file round-trips with _asked preserved; a missing file gives the default', () => {
+  const d = tmp();
+  assert.deepStrictEqual(reach.read(d), { adaone: ['adatwo'] });
+  fs.writeFileSync(path.join(d, 'device-reach.json'), JSON.stringify({ adaone: ['adatwo'], _asked: ['mac>adatwo'] }));
+  assert.strictEqual(reach.add(d, 'mac', 'adaone'), true);
+  assert.deepStrictEqual(reach.read(d), { adaone: ['adatwo'], _asked: ['mac>adatwo'], mac: ['adaone'] });
+});
+
 test('one setup task for the Mac -> AdaTwo link, made once, never again after it is gone', () => {
   const d = tmp(); const store = fakeStore();
   reach.ensureSetupTasks({ dataDir: d, store, upsertAutoTask, engine });

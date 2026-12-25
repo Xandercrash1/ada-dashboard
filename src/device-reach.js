@@ -18,18 +18,32 @@ const PENDING = [['mac', 'adatwo']];                 // links Alex wants set up:
 const LABEL = { mac: 'the Mac', adaone: 'AdaOne', adatwo: 'AdaTwo' };
 
 function fileOf(dataDir) { return path.join(dataDir, 'device-reach.json'); }
-function read(dataDir) {
+// { map, damaged }: the default only when the file is missing; a damaged file reads as the default too, but
+// is flagged so nothing writes over it.
+function load(dataDir) {
+  let text;
+  try { text = fs.readFileSync(fileOf(dataDir), 'utf8'); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') return { map: JSON.parse(JSON.stringify(DEFAULT)), damaged: false };
+    console.warn(`[device-reach] can't read ${fileOf(dataDir)}: ${e.message}; leaving it untouched`);
+    return { map: JSON.parse(JSON.stringify(DEFAULT)), damaged: true };
+  }
   try {
-    const raw = JSON.parse(fs.readFileSync(fileOf(dataDir), 'utf8'));
+    const raw = JSON.parse(text);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('not an object');
     const out = {};
-    for (const [from, tos] of Object.entries(raw || {})) {
+    for (const [from, tos] of Object.entries(raw)) {
       if (from === '_asked') { out._asked = Array.isArray(tos) ? tos.map(String) : []; continue; }
       if (!DEVICES.includes(from) || !Array.isArray(tos)) continue;
       out[from] = [...new Set(tos.filter((t) => DEVICES.includes(t) && t !== from))];
     }
-    return out;
-  } catch (e) { return JSON.parse(JSON.stringify(DEFAULT)); }
+    return { map: out, damaged: false };
+  } catch (e) {
+    console.warn(`[device-reach] ${fileOf(dataDir)} is damaged (${e.message}); not overwriting it`);
+    return { map: JSON.parse(JSON.stringify(DEFAULT)), damaged: true };
+  }
 }
+function read(dataDir) { return load(dataDir).map; }
 function write(dataDir, map) {
   const f = fileOf(dataDir); const tmp = f + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(map, null, 2) + '\n'); fs.renameSync(tmp, f);
@@ -38,7 +52,8 @@ function write(dataDir, map) {
 function reachable(dataDir, device) { return device ? [device, ...((DEVICES.includes(device) && read(dataDir)[device]) || [])] : []; }
 function add(dataDir, from, to) {
   if (!DEVICES.includes(from) || !DEVICES.includes(to) || from === to) return false;
-  const map = read(dataDir);
+  const { map, damaged } = load(dataDir);
+  if (damaged) return false;
   if ((map[from] || []).includes(to)) return false;
   map[from] = [...(map[from] || []), to]; write(dataDir, map); return true;
 }
@@ -56,7 +71,9 @@ function rule(dataDir) {
 // One open setup task per pending pair that isn't reachable yet (safe to run every tick).
 function ensureSetupTasks({ dataDir, store, upsertAutoTask, engine }) {
   store.withLock(() => {
-    const map = read(dataDir); let tasks = store.readTasks(); let changed = false;
+    const { map, damaged } = load(dataDir);
+    if (damaged) return;
+    let tasks = store.readTasks(); let changed = false;
     const asked = new Set(map._asked || []);   // a setup task is made once; if Alex deletes it, it stays gone
     for (const [from, to] of PENDING) {
       const key = `${from}>${to}`;
