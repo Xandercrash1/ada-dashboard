@@ -4636,6 +4636,7 @@ const isAlexAdminReq = (req) => isAdminReq(req) && !!req.user && (req.user.loopb
 // Build now (fb-1798008842062) is Alex-only too: isAlexReq gates POST /api/loop/build-now.
 const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAutoTask: require('./task-automation').upsertAutoTask, engine: todoEngine, automation, isAdminReq, isAlexReq: isAlexAdminReq, isAlexWriteReq: (req) => isAdminReq(req) && !!req.user && (req.user.localToken === true || req.user.username === 'alex'), sync: syncTicketTasks });
 // Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
+require('./briefings').create({ isAlexReq: isAlexAdminReq }).mount(app);   // /briefings: past daily briefings, Alex only
 require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq, sync: syncTicketTasks }).mount(app);
 // "Talk it over" on that card (fb-1798005618388): Sonnet through the Claude CLI with NO tools, MCP, settings or
 // saved session; one turn per call, the server resends the transcript. Only Alex's Save changes the ticket.

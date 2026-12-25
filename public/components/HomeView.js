@@ -1156,7 +1156,7 @@ class HomeView extends HTMLElement {
     this.r.pages.hidden = guest && !own.length;
     // Sites on this server, for Alex only (2026-11-10). Opened from here so the sign-in cookie
     // (SameSite=Strict) goes along; a link tapped in another app arrives signed out.
-    const sites = this.me.username === 'alex' ? [['/grimoire/', 'Grimoire']] : [];
+    const sites = this.me.username === 'alex' ? [['/grimoire/', 'Grimoire'], ['/briefings', 'Briefings']] : [];
     this.r.tiles.replaceChildren(...[...built, ...own].map(([id, title]) => {
       const b = el('button', 'h-tile', title);
       b.type = 'button';
