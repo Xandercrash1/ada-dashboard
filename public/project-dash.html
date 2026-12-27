@@ -392,9 +392,11 @@ function renderClaude(){
   const on = !!(C && C.active && C.task);
   show($("claude"), on);
   if (!on) return;
-  $("cTask").textContent = "Claude is working on: " + C.task;
+  const stale = !!C.stale;
+  $("claude").style.opacity = stale ? "0.6" : "";
+  $("cTask").textContent = (stale ? "Last seen working on: " : "Claude is working on: ") + C.task;
   $("cDetail").textContent = [C.detail, C.session ? "Session: " + C.session : ""].filter(Boolean).join(" · ");
-  $("cSince").textContent = C.since ? "since " + fmtTime(C.since) : "";
+  $("cSince").textContent = C.since ? "since " + fmtTime(C.since) + (stale ? " (may have stopped)" : "") : "";
 }
 
 function renderNeeds(){

@@ -106,6 +106,19 @@ test('normal inputs behave as before', () => {
   assert.strictEqual(d.addTask('demo', { t: 'a' }).who, 'ada');
 });
 
+test('a working status older than 6 hours reads as stale, a fresh one does not', () => {
+  const { d, file } = setup();
+  d.status('demo', { task: 'Doing a thing' });
+  assert.ok(!d.read('demo').claude.stale);
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  s.claude.since = new Date(Date.now() - 7 * 3600 * 1000).toISOString();
+  fs.writeFileSync(file, JSON.stringify(s));
+  const r = d.read('demo');
+  assert.strictEqual(r.claude.stale, true);
+  assert.strictEqual(r.claude.active, true);
+  assert.ok(!JSON.parse(fs.readFileSync(file, 'utf8')).claude.stale);
+});
+
 test('a huge setMain payload is rejected with 413 and the file is unchanged', () => {
   const { d, file } = setup();
   const before = fs.readFileSync(file, 'utf8');

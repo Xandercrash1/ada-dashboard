@@ -34,6 +34,7 @@ class DashError extends Error {
 
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const nowIso = () => new Date().toISOString();
+const CLAUDE_STALE_MS = 6 * 60 * 60 * 1000;
 const newId = (p) => p + crypto.randomBytes(4).toString('hex');
 const empty = () => ({ version: 0, main: {}, claude: { active: false }, queries: [], checklist: [] });
 const LANES = ['todo', 'blocked', 'doing', 'done'];
@@ -133,6 +134,20 @@ function createDash(root) {
   /** Every read first releases blocked items that are due (timer passed or blockers done), so the
    *  browser, the CLI and every session all see the same unblocked state without a cron job. */
   function read(slug) {
+    return markStale(readState(slug));
+  }
+
+  /** A "working" status older than CLAUDE_STALE_MS probably belongs to a session that died.
+   *  The flag is only on the returned copy, never saved. */
+  function markStale(s) {
+    const c = s && s.claude;
+    if (!c || !c.active) return s;
+    const t = Date.parse(c.since);
+    const stale = Number.isFinite(t) && Date.now() - t > CLAUDE_STALE_MS;
+    return stale ? { ...s, claude: { ...c, stale: true } } : s;
+  }
+
+  function readState(slug) {
     const f = fileOf(slug);
     if (!fs.existsSync(f)) throw new DashError(404, 'This project has no dashboard yet.');
     const { state: s, recovered } = parseFile(slug, f);
