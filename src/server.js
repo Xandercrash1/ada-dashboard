@@ -2588,7 +2588,7 @@ app.post('/api/agent/sessions', (req, res) => {
     : undefined;
 
   const newSession = {
-    id: `session-${Date.now()}`,
+    id: require('./session-id').newSessionId(sessions),
     name: name || roleNames[sessionRole] || 'Agent',
     role: sessionRole,
     ...(sessionPage ? { page: sessionPage } : {}),
