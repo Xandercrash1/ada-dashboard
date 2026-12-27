@@ -6288,7 +6288,7 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
       else box.innerHTML = list.map(u => {
         const n = escapeHtml(u.username);
         const roleCtl = u.role === 'admin' ? '<span class="text-[11px] text-amber-400">Admin</span>'
-          : `<select onchange="setUserRole('${n}', this, '${escapeHtml(u.role)}')" data-name="${escapeHtml(u.displayName || u.username)}" aria-label="Role for ${n}"class="bg-dark-card border border-white/10 rounded-lg text-xs text-white px-2 py-1.5">${['303', 'guest'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
+          : `<select onchange="setUserRole('${n}', this, '${escapeHtml(u.role)}')" data-name="${escapeHtml(u.displayName || u.username)}" aria-label="Role for ${n}" class="bg-dark-card border border-white/10 rounded-lg text-xs text-white px-2 py-1.5">${['303', 'guest'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
         return `<div class="flex flex-wrap items-center gap-3 py-3">
           ${personBadge(u, 32)}
           <div class="flex-1 min-w-[8rem]"><div class="text-sm text-white font-semibold">${escapeHtml(u.displayName || u.username)} ${u.disabled ? '<span class="text-[10px] text-rose-400 uppercase ml-1">disabled</span>' : ''}</div>
@@ -6315,12 +6315,21 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
           <h3 class="text-white font-bold text-sm">${escapeHtml(title)}</h3>
           <p class="text-xs text-gray-400">${escapeHtml(note)}</p>
           <input id="link-url" readonly value="${escapeHtml(url)}" class="w-full bg-dark-card border border-dark-border rounded-lg px-3 py-2 text-xs text-white font-mono">
+          <p class="text-[11px] text-amber-400">Link is shown only once.</p>
           <div class="flex justify-end gap-2">
             <button id="link-close" class="px-3 py-2 text-xs text-gray-400 hover:text-white">Done</button>
+            ${typeof navigator !== 'undefined' && navigator.share ? '<button id="link-share" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"><i class="fa-solid fa-share-nodes mr-1"></i>Share</button>' : ''}
             <button id="link-copy" class="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"><i class="fa-solid fa-copy mr-1"></i>Copy link</button>
           </div>
         </div>`;
       m.querySelector('#link-close').onclick = () => m.remove();
+      const shareBtn = m.querySelector('#link-share');
+      if (shareBtn) shareBtn.onclick = async () => {
+        const what = /^Password reset/.test(title) ? 'password reset link' : 'invite';
+        const text = `Here's your Ada hub ${what} (works once, 48 hours): ${url}`;
+        try { await navigator.share({ title, text, url }); }
+        catch (e) { if (e && e.name !== 'AbortError') showAppToast('Could not open share — use Copy link', 'error'); }
+      };
       m.querySelector('#link-copy').onclick = async () => {
         const i = m.querySelector('#link-url');
         try { await navigator.clipboard.writeText(i.value); } catch (e) { i.select(); document.execCommand('copy'); }
