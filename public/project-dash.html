@@ -263,6 +263,7 @@ const money = n => "$" + Number(n||0).toLocaleString("en-US");
 const fmtTime = iso => { const d = new Date(iso); return isNaN(d) ? esc(iso) : d.toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}); };
 const show = (el, on) => { el.hidden = !on; };
 
+let toolCosts = null;
 let main = null, claudeNow = null, queries = [], checks = [];
 let actFilter = "All";
 try { actFilter = localStorage.getItem("tidystack-filter") || "All"; } catch(e){}
@@ -297,7 +298,7 @@ function renderMain(){
     const live = gigs.filter(g => g.status === "live").length;
     const planned = gigs.filter(g => !g.dim).length || 3;
     const k = [
-      {l:"Net earned", v:`${money(M.netEarned)} <small>/ ${money(G.netMonthly)}</small>`, bar:pct, n:`About ${money(gross)} in orders before the fee`},
+      {l:"Net earned", v:`${money(M.netEarned)} <small>/ ${money(G.netMonthly)}</small>`, bar:pct, n:`About ${money(gross)} in orders before the fee` + (toolCosts != null && toolCosts > 0 ? `. Tools cost ${money(toolCosts)}/mo, so about ${money((M.netEarned||0) - toolCosts)} after tools` : "")},
       {l:"Gigs live", v:`${live} <small>/ ${planned} planned</small>`, n:M.gigsNote || ""},
       {l:"Active orders", v:`${M.activeOrders||0}`, n:M.ordersNote || ""},
     ];
@@ -475,7 +476,10 @@ async function load(force){
     if (!r.ok) throw new Error(j.error || `The dashboard could not be loaded (${r.status}).`);
     failures = 0;
     $("recovered").hidden = !j._recovered;
-    if (!force && j.version === lastVersion) return;
+    const tcNew = typeof j.toolCosts === "number" ? j.toolCosts : null;
+    const tcChanged = tcNew !== toolCosts;
+    toolCosts = tcNew;
+    if (!force && j.version === lastVersion){ if (tcChanged && main) renderMain(); return; }
     lastVersion = j.version;
     main = j.main || {}; claudeNow = j.claude || null;
     queries = (j.queries || []).map(q => ({...q, _id: q.id}));

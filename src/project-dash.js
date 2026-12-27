@@ -404,7 +404,10 @@ function createDash(root) {
       }
     };
     app.get('/api/projects/dash/pending', adminOnly, guard(() => pending(50)));
-    app.get('/api/projects/:slug/dash', adminOnly, guard((req) => read(req.params.slug)));
+    app.get('/api/projects/:slug/dash', adminOnly, guard((req) => withToolCosts(read(req.params.slug), isAdminReq(req), () => {
+      const subs = require('./subscriptions');
+      return subs.computeBusinessMonthly(subs.readSubscriptions());
+    })));
     app.post('/api/projects/:slug/dash/queries/:id/answer', adminOnly, confirm,
       guard((req) => answer(req.params.slug, req.params.id, req.body ? req.body.answer : undefined)));
     app.post('/api/projects/:slug/dash/checklist/:id', adminOnly, confirm,
@@ -414,5 +417,15 @@ function createDash(root) {
   return { read, exists, answer, tick, pending, mount, ...api };
 }
 
+// Adds toolCosts (business subscriptions per month) for admins only; omitted if unavailable.
+function withToolCosts(data, isAdmin, getCost) {
+  if (!isAdmin || !data || typeof data !== 'object') return data;
+  try {
+    const n = Number(getCost());
+    if (Number.isFinite(n)) return { ...data, toolCosts: n };
+  } catch (_) { /* leave it out */ }
+  return data;
+}
+
 const DEFAULT_ROOT = process.env.PROJECT_DASH_DIR || path.join(__dirname, '../data/project-dash');
-module.exports = { ...createDash(DEFAULT_ROOT), createDash, DashError, SLUG_RE, MAIN_KEYS, DEFAULT_ROOT, resolveBlocked, dueBlocked };
+module.exports = { ...createDash(DEFAULT_ROOT), createDash, withToolCosts, DashError, SLUG_RE, MAIN_KEYS, DEFAULT_ROOT, resolveBlocked, dueBlocked };

@@ -241,6 +241,12 @@ const r2 = n => Math.round(n * 100) / 100;
 const hasPrice = s => s.price != null && Number.isFinite(Number(s.price));
 const NOTE = 'Subscription consolidation: dashboard → Subscriptions page.';
 
+// Monthly cost of live business-tagged subscriptions (yearly prices count as price/12).
+function computeBusinessMonthly(subs) {
+  return r2(subs.filter(s => s.business === true && s.status !== 'cancelled' && !s.toFind && hasPrice(s))
+    .reduce((a, s) => a + (s.cycle === 'yearly' ? Number(s.price) / 12 : s.cycle === 'monthly' ? Number(s.price) : 0), 0));
+}
+
 function computeTotals(subs, settings = getSettings(), today = todoEngine.todayString()) {
   const onCardMonthly = r2(computeTotal(subs).items.reduce((a, s) => a + Number(s.price), 0));
   // On-card yearly renewals in the next 30 days; flagged when bigger than the buffer or when they push the card past the cap.
@@ -256,8 +262,7 @@ function computeTotals(subs, settings = getSettings(), today = todoEngine.todayS
   const off = subs.filter(s => s.status !== 'cancelled' && !s.toFind && !s.onCard && hasPrice(s));
   const notMovedMonthly = r2(off.filter(s => s.cycle === 'monthly').reduce((a, s) => a + Number(s.price), 0));
   const notMovedYearly = r2(off.filter(s => s.cycle === 'yearly').reduce((a, s) => a + Number(s.price), 0));
-  const businessMonthly = r2(subs.filter(s => s.business === true && s.status !== 'cancelled' && !s.toFind && hasPrice(s))
-    .reduce((a, s) => a + (s.cycle === 'yearly' ? Number(s.price) / 12 : s.cycle === 'monthly' ? Number(s.price) : 0), 0));
+  const businessMonthly = computeBusinessMonthly(subs);
   return { onCardMonthly, autopay: r2(onCardMonthly + BUFFER + MIN_PAYMENT), notMovedMonthly, notMovedYearly, cap: settings.cap, cardArrival: settings.cardArrival, upcomingYearlyOnCard, businessMonthly };
 }
 
@@ -694,4 +699,4 @@ function mount(app, { isAdminReq, completeScheduled }) {
 }
 
 module.exports = { SUBS_FILE, SETTINGS_FILE, AUTO_KIND, SETTINGS, getSettings, validateSettings, planArrivalMove, saveSettings, BUFFER, MIN_PAYMENT, readSubscriptions, writeSubscriptions, computeTotal, processCompletion, applyOnCard, markOnCard, onTaskCompleted,
-  computeTotals, validateNew, validatePatch, planEdit, recalcAutopay, editSubscription, planCancel, planRestore, planDelete, cancelSubscription, restoreSubscription, deleteSubscription, upsertAutopay, switchDueDate, planCreate, createSubscription, mount };
+  computeTotals, computeBusinessMonthly, validateNew, validatePatch, planEdit, recalcAutopay, editSubscription, planCancel, planRestore, planDelete, cancelSubscription, restoreSubscription, deleteSubscription, upsertAutopay, switchDueDate, planCreate, createSubscription, mount };
