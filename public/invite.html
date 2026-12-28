@@ -156,7 +156,7 @@
 
     <div id="message" class="hidden bg-dark-card border border-dark-border rounded-2xl p-6 shadow-xl text-sm text-gray-300 text-center space-y-3">
       <p id="message-text"></p>
-      <a id="message-link" href="/login" class="hidden inline-block bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg px-4 py-2">Sign in</a>
+      <a id="message-link" href="/login" class="hidden inline-block bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg px-4 py-2">Go to sign in</a>
     </div>
   </div>
 
@@ -175,7 +175,11 @@
     function showError(msg) { $('error-text').textContent = msg; $('error-box').classList.remove('hidden'); }
     fetch('/api/invite/' + encodeURIComponent(token)).then(async (r) => {
       const d = await r.json().catch(() => ({}));
-      if (!r.ok) { $('subtitle').textContent = 'Link not valid'; return finish(d.error || 'This link has expired or was already used.'); }
+      if (!r.ok) {
+        if (r.status === 404) { $('subtitle').textContent = 'Link not valid'; return finish('This link has expired or was already used. Ask Alex for a new link.', true); }
+        $('subtitle').textContent = 'Link not checked';
+        return finish(d.error || 'Something went wrong. Try again in a moment.');
+      }
       kind = d.kind;
       if (kind === 'reset') {
         resetUser = d.username || '';

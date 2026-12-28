@@ -157,6 +157,8 @@
       </button>
     </form>
 
+    <p id="forgot-hint" class="text-center text-[11px] text-gray-400 mt-3">Forgot your password? Ask Alex for a reset link.</p>
+
     <p class="text-center text-[11px] text-gray-600 mt-4">Ada Operations Hub · Private Instance</p>
   </div>
 
@@ -180,6 +182,9 @@
     function showError(msg) {
       errorText.textContent = msg;
       errorBox.classList.remove('hidden');
+      const hint = document.getElementById('forgot-hint');
+      hint.classList.remove('text-gray-400', 'text-[11px]');
+      hint.classList.add('text-amber-400', 'text-xs', 'font-semibold');
       form.classList.remove('shake');
       // force reflow to restart animation
       void form.offsetWidth;
