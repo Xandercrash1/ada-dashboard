@@ -8,7 +8,10 @@
  *                                  open   -> updated (repeats + 1, lastSeenAt), never a second ticket
  *                                  closed -> reopened (status new, a dated note, its old task link cleared)
  *   update(id, patch)            status / processedBy / notes / needsAlex, with the same rules as before.
- *   resolve(dedupeKey, opts)     the owner of a condition closes its open ticket when the condition clears.
+ *   answer(id, {text, choice})   Alex's answer to a ticket's optional question (+ up to 5 choices): saves ticket.answer and a
+ *                                  dated "Alex answered" note, clears needsAlex, keeps the ticket open and routes its stage
+ *                                  the same way the Home decision card does (answer-route.js).
+ *   resolve(dedupeKey, opts)    the owner of a condition closes its open ticket when the condition clears.
  *   remove(id)
  *
  * Lock order, everywhere: the todo lock first, then this one, never the other way. Nothing here takes the todo lock.
@@ -18,6 +21,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { route, stamp } = require('./answer-route');
 
 const TYPES = ['bug', 'improvement', 'feature', 'chore', 'idea'];
 const STATUSES = ['new', 'in-progress', 'done', 'wont-do'];
@@ -34,6 +38,16 @@ const MAX_TITLE = 200, MAX_BODY = 5000, MAX_NOTES = 5000, MAX_SEEN_BODY = 200;  
 const MARK = '…[truncated]';
 const clip = (s, max) => (s.length > max ? s.slice(0, max - MARK.length) + MARK : s);          // keeps the start
 const clipTail = (s, max) => (s.length > max ? MARK + s.slice(s.length - (max - MARK.length)) : s);   // keeps the newest end (notes grow at the end)
+
+// An optional question for Alex with up to 5 choices; choices are kept only when there is a question.
+const MAX_QUESTION = 200, MAX_CHOICES = 5, MAX_CHOICE = 80, MAX_ANSWER = 2000;
+function questionFields(question, choices) {
+  const q = typeof question === 'string' ? clip(question.trim(), MAX_QUESTION) : '';
+  if (!q) return {};
+  const list = Array.isArray(choices) ? choices.filter((c) => typeof c === 'string' && c.trim()).map((c) => clip(c.trim(), MAX_CHOICE)) : [];
+  const uniq = [...new Set(list)].slice(0, MAX_CHOICES);
+  return { question: q, ...(uniq.length ? { choices: uniq } : {}) };
+}
 
 const instances = new Map();   // one store (and one re-entrancy count) per data dir per process
 function open(dataDir) {
@@ -150,6 +164,10 @@ function build(dataDir) {
     if (patch.buildAttempts !== undefined) item.buildAttempts = Math.max(0, Number(patch.buildAttempts) || 0);
     if (patch.processedBy !== undefined) item.processedBy = patch.processedBy.trim().slice(0, 100);
     if (patch.notes !== undefined) item.notes = typeof patch.notes === 'string' ? clipTail(patch.notes, MAX_NOTES) : patch.notes;
+    if (patch.question !== undefined || patch.choices !== undefined) {
+      const q = questionFields(patch.question !== undefined ? patch.question : item.question, patch.choices !== undefined ? patch.choices : item.choices);
+      delete item.question; delete item.choices; Object.assign(item, q);
+    }
     if (patch.needsAlex !== undefined) {
       if (patch.needsAlex && !item.needsAlex) delete item.taskId;   // flagged again: a fresh task, not the old finished one
       item.needsAlex = !!patch.needsAlex;
@@ -197,7 +215,7 @@ function build(dataDir) {
         createdAt: now, updatedAt: now, processedAt: null, processedBy: f.processedBy || null, notes: f.notes ? clipTail(String(f.notes), MAX_NOTES) : null,
         ...(STAGES.includes(f.stage) ? { stage: f.stage } : {}), ...(KINDS.includes(f.kind) ? { kind: f.kind } : {}), ...(f.source ? { source: String(f.source).slice(0, 40) } : {}),
         ...(URGENCIES.includes(f.urgency) ? { urgency: f.urgency } : {}),...(key ? { dedupeKey: key } : {}), ...(f.needsAlex ? { needsAlex: true } : {}),
-        ...(DEVICES.includes(f.device) ? { device: f.device } : {}) };
+        ...(DEVICES.includes(f.device) ? { device: f.device } : {}), ...questionFields(f.question, f.choices) };
       items.unshift(item);
       return { item, outcome: 'created' };
     });
@@ -208,6 +226,30 @@ function build(dataDir) {
       const item = items.find((i) => i.id === id);
       if (!item) return { error: `No feedback item with id ${id}`, notFound: true };
       return applyUpdate(item, patch);
+    });
+  }
+
+  // Alex's answer to a ticket's question: saved on ticket.answer and as a dated "Alex answered" note. The ticket stays open
+  // (never done) and is routed by the same rules as the Home decision card (answer-route.js), so a reply that isn't a plain
+  // "build it" goes to the VPS PM and the nightly builder can't pick it up unchanged.
+  function answer(id, { text, choice } = {}) {
+    const t = typeof text === 'string' ? text.trim().replace(/\s*[\r\n]+\s*/g, ' / ').slice(0, MAX_ANSWER) : '';
+    const c = choice === undefined || choice === null || choice === '' ? '' : String(choice);
+    if (!t && !c) return { error: 'Type an answer or pick a choice first.' };
+    return mutate((items) => {
+      const item = items.find((i) => i.id === id);
+      if (!item) return { error: `No feedback item with id ${id}`, notFound: true };
+      if (isClosed(item)) return { error: 'This ticket is closed, so it can no longer be answered.' };
+      if (c && !(item.choices || []).includes(c)) return { error: `"${c}" is not one of this ticket's choices.` };
+      const now = new Date(), nowIso = now.toISOString();
+      const said = c && t ? `${c}: ${t}` : c || t;
+      const fromStage = item.stage || null;
+      const to = route(item, said, fromStage, stamp(now));
+      note(item, `[alex] ${stamp(now)}: Alex answered: ${said}`);
+      applyUpdate(item, { needsAlex: false }, nowIso);
+      if (to.stage) item.stage = to.stage; else delete item.stage;
+      item.answer = { text: t, choice: c, at: nowIso };
+      return { item };
     });
   }
 
@@ -229,7 +271,7 @@ function build(dataDir) {
   }
 
   const exists = () => fs.existsSync(FILE);
-  return { FILE, LOCK, exists, read, withLock, mutate, create, update, resolve, remove, applyUpdate, isClosed, addTombstones };
+  return { FILE, LOCK, exists, read, withLock, mutate, create, update, answer, resolve, remove, applyUpdate, isClosed, addTombstones };
 }
 
 const { DEVICES } = require('./item-devices');
