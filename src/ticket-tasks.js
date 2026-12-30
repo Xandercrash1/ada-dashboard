@@ -19,9 +19,15 @@ const RULE = 'ticket-task';
 const PROJECT = 'AI Server';
 
 function taskFields(tk, today) {
+  const ask = tk.question
+    ? `Question: ${tk.question}\n${(tk.choices || []).map((c, i) => `${i + 1}. ${c}`).join('\n')}${(tk.choices || []).length ? '\n' : ''}\n`
+    : '';
+  const what = tk.question
+    ? 'Answer it from this task (the ticket stays open and goes back to whoever asked); checking it off without an answer closes the ticket.'
+    : 'Checking this off closes the ticket.';
   return {
     type: 'scheduled', name: `Ticket: ${tk.title}`.slice(0, 200), project: PROJECT, dueDate: today,
-    notes: `Dashboard ticket ${tk.id} needs you (Server > Feedback). Checking this off closes the ticket.\n\n${String(tk.body || '').slice(0, 1500)}`,
+    notes: `${ask}Dashboard ticket ${tk.id} needs you (Server > Feedback). ${what}\n\n${String(tk.body || '').slice(0, 1500)}`,
     tags: [], owner: 'alex', sharedWith: [], device: tk.device || null,
   };
 }
