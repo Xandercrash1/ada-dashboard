@@ -2021,6 +2021,65 @@
       return !!(t.flagged || t.error || t.invalid);
     }
 
+    // Answer a ticket's question (fb-1797494855595): one button per choice plus a short reply box. Built with
+    // textContent only, never raw HTML. Posts to the admin-only route, then calls onDone.
+    async function sendTicketAnswer(id, body) {
+      const res = await fetch(`/api/feedback/${encodeURIComponent(id)}/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await res.json().catch(() => null);
+      return { ok: res.ok, error: (j && j.error) || '' };
+    }
+    function buildTicketAnswerBox(f, onDone) {
+      if (!f || !f.question || !f.needsAlex || f.status === 'done' || f.status === 'wont-do') return null;
+      const box = document.createElement('div');
+      box.className = 'ticket-answer space-y-1.5 bg-dark-bg border border-dark-border rounded-lg p-2';
+      const q = document.createElement('div');
+      q.className = 'text-xs text-sky-300 font-semibold';
+      q.textContent = f.question;
+      const row = document.createElement('div');
+      row.className = 'flex items-center gap-1.5 flex-wrap';
+      const input = document.createElement('input');
+      input.type = 'text'; input.maxLength = 1000; input.placeholder = 'Type a reply';
+      input.className = 'flex-1 min-w-[8rem] bg-dark-card border border-dark-border rounded px-2 py-1 text-xs text-gray-200';
+      const send = document.createElement('button');
+      send.type = 'button'; send.textContent = 'Send';
+      send.className = 'text-[11px] font-semibold border border-sky-800/80 text-sky-300 rounded px-2 py-1';
+      const err = document.createElement('div');
+      err.className = 'text-[11px] text-rose-400'; err.hidden = true;
+      const buttons = [send];
+      const submit = async (body) => {
+        buttons.forEach((b) => { b.disabled = true; });
+        err.hidden = true;
+        let r = { ok: false, error: '' };
+        try { r = await sendTicketAnswer(f.id, body); } catch (e) { /* below */ }
+        if (r.ok) { if (onDone) await onDone(); return; }
+        buttons.forEach((b) => { b.disabled = false; });
+        err.textContent = r.error || 'That didn’t send. Try again.'; err.hidden = false;
+      };
+      (Array.isArray(f.choices) ? f.choices : []).forEach((c) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = String(c);
+        b.className = 'text-[11px] font-semibold border border-indigo-800/80 text-indigo-300 rounded px-2 py-1';
+        b.onclick = () => submit({ choice: c, text: input.value.trim() });
+        buttons.push(b); row.appendChild(b);
+      });
+      send.onclick = () => { const text = input.value.trim(); if (!text) { err.textContent = 'Type a reply first.'; err.hidden = false; return; } submit({ text }); };
+      row.append(input, send);
+      box.append(q, row, err);
+      return box;
+    }
+    // Fill the answer slots on the task cards: the linked ticket comes from the feedback list (ticket id = autoKey).
+    async function fillTicketAnswerSlots() {
+      const slots = Array.from(document.querySelectorAll('.ticket-answer-slot'));
+      if (!slots.length) return;
+      let items = [];
+      try { const r = await fetch('/api/feedback'); const d = r.ok ? await r.json() : []; items = Array.isArray(d) ? d : (Array.isArray(d.items) ? d.items : []); } catch (e) { return; }
+      slots.forEach((s) => {
+        const f = items.find((x) => x.id === s.dataset.ticket);
+        const box = buildTicketAnswerBox(f, async () => { await loadTodoDaily(); if (typeof loadFeedback === 'function') loadFeedback(); });
+        if (box) s.replaceChildren(box);
+      });
+    }
+
     function todoRowHtml(t, sameDay) {
       if (todoIsFlagged(t)) {
         return `
@@ -2057,6 +2116,7 @@
               </div>
             </div>
             ${dateLabel ? `<div class="text-xs text-gray-400">${escapeHtml(dateLabel)}</div>` : ''}
+            ${t.autoKind === 'ticket' && t.autoKey ? `<div class="ticket-answer-slot" data-ticket="${escapeHtml(t.autoKey)}"></div>` : ''}
             ${t.then && t.then.name ? `<div class="todo-then text-[11px] text-gray-500 truncate">↪ then: ${escapeHtml(String(t.then.name))}${Number(t.then.dueInDays) > 0 ? ` (+${Number(t.then.dueInDays)} days)` : ''}</div>` : ''}
             ${t.notes ? `<div class="todo-note text-xs text-gray-400 leading-relaxed prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-code:text-indigo-500 dark:prose-code:text-indigo-300 line-clamp-3 cursor-pointer" onclick="this.classList.toggle('line-clamp-3')" title="Click to expand / collapse">${safeMd(t.notes)}</div>` : ''}
             <div class="flex items-center gap-3 text-[11px] text-gray-500 pt-0.5 flex-wrap">
@@ -2127,6 +2187,7 @@
         todoSectionHtml('Today', '', today, true, 'text-indigo-400', 'today'),
         todoSectionHtml('Upcoming', '', upcoming, false, 'text-gray-400', 'upcoming')
       ].join('');
+      fillTicketAnswerSlots();
     }
 
     async function completeTodoTask(id) {
@@ -4715,10 +4776,15 @@ ${escapeHtml(JSON.stringify(t.result, null, 2))}
             <h4 class="text-sm font-semibold text-gray-100">${escapeHtml(f.title)}</h4>
             ${f.body ? `<div class="text-xs text-gray-400 leading-relaxed prose prose-sm dark:prose-invert max-w-none prose-img:max-h-60 prose-img:rounded-xl">${safeMd(f.body)}</div>` : ''}
             ${f.notes ? `<div class="text-[11px] text-gray-400 bg-dark-bg border border-dark-border rounded-lg px-2.5 py-1.5 flex items-start gap-1.5"><i class="fa-solid fa-robot text-purple-400 mt-0.5"></i><span><span class="text-purple-300 font-semibold">${f.processedBy ? escapeHtml(f.processedBy) + ': ' : 'Agent note: '}</span>${escapeHtml(f.notes)}</span></div>` : ''}
+            ${f.question && f.needsAlex ? `<div class="feedback-answer-slot" data-ticket="${escapeHtml(f.id)}"></div>` : ''}
             <div class="text-[10px] text-gray-500">${escapeHtml(created)}</div>
           </div>
         `;
       }).join('');
+      container.querySelectorAll('.feedback-answer-slot').forEach((s) => {
+        const box = buildTicketAnswerBox(sortedItems.find((x) => x.id === s.dataset.ticket), async () => { await loadFeedback(); if (typeof loadTodoDaily === 'function') loadTodoDaily(); });
+        if (box) s.replaceChildren(box);
+      });
     }
 
     async function submitFeedback(e) {
