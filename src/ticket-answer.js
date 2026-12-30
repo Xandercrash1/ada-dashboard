@@ -18,4 +18,22 @@ function validateAnswer(ticket, body) {
   return { text, choice };
 }
 
-module.exports = { validateAnswer, MAX_TEXT };
+// Handler for POST /api/feedback/:id/answer. Admin only; validates, saves through tickets.answer, then syncs the tasks.
+function makeAnswerHandler({ tickets, isAdmin, sync }) {
+  return (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Admins only.' });
+    try {
+      const ticket = tickets.read().find((i) => i.id === req.params.id);
+      if (!ticket) return res.status(404).json({ error: 'Feedback item not found' });
+      const v = validateAnswer(ticket, req.body);
+      if (v.error) return res.status(400).json({ error: v.error });
+      const r = tickets.answer(req.params.id, { text: v.text, choice: v.choice });
+      if (r.notFound) return res.status(404).json({ error: 'Feedback item not found' });
+      if (r.error) return res.status(400).json({ error: r.error });
+      if (sync) sync();
+      return res.json(r.item);
+    } catch (e) { return res.status(500).json({ error: e.message }); }
+  };
+}
+
+module.exports = { validateAnswer, makeAnswerHandler, MAX_TEXT };

@@ -2218,6 +2218,8 @@ const AGENT_TOOLS_DECLARATION = [
             title: { type: 'STRING', description: 'For action=create. The title of the ticket.' },
             body: { type: 'STRING', description: 'For action=create. Detailed description of the bug or feature.' },
             needsAlex: { type: 'BOOLEAN', description: 'For create/update. True when only Alex can do the next step (a sudo command, a sign-in, a decision): it puts one task on his list, and checking that task off closes the ticket.' },
+            question: { type: 'STRING', description: 'Optional, for action=create. A question for Alex (up to 200 characters), used with needsAlex. His task shows it with a reply box. When he answers, the ticket gets an "answer" field ({text, choice, at}) and a dated "Alex answered" note, needsAlex turns off, and the ticket stays open and comes back to you: read it with action=list and carry on. You cannot answer for Alex.' },
+            choices: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional, for action=create with question. Up to 5 short choices shown as buttons, e.g. ["Option A", "Option B", "Something else"].' },
             dedupeKey: { type: 'STRING', description: 'Optional, for action=create. A stable key for this problem (e.g. "crawler:login-500"). Filing the same key again updates or reopens the existing ticket instead of making a new one.' }
           },
           required: ['action']
@@ -2488,7 +2490,7 @@ function executeLocalToolRaw(toolName, args, role, sessionId) {
           resolve({ count: items.length, priorityOrder: FEEDBACK_TYPE_IDS, items });
         } else if (action === 'create') {
           if (!args.filterType || !args.title) return resolve({ error: 'filterType (as type) and title are required for action=create' });
-          const r = tickets.create({ type: args.filterType, title: args.title, body: args.body || '', needsAlex: args.needsAlex === true ? true : undefined, dedupeKey: args.dedupeKey });
+          const r = tickets.create({ type: args.filterType, title: args.title, body: args.body || '', needsAlex: args.needsAlex === true ? true : undefined, dedupeKey: args.dedupeKey, question: args.question, choices: Array.isArray(args.choices) ? args.choices : undefined });
           if (r.error) return resolve({ error: r.error });
           syncTicketTasks();
           resolve({ success: true, outcome: r.outcome, item: r.item });
@@ -4447,7 +4449,7 @@ app.post('/api/feedback', (req, res) => {
   const trusted = isAdminReq(req);
   let r;
   try { r = tickets.create({ type, title, body, urgency, dedupeKey: trusted ? dedupeKey : undefined, needsAlex: trusted && needsAlex === true ? true : undefined,
-    ...(trusted ? { stage: (req.body || {}).stage, kind: (req.body || {}).kind, source: (req.body || {}).source, device: (req.body || {}).device } : {}) }); }
+    ...(trusted ? { stage: (req.body || {}).stage, kind: (req.body || {}).kind, source: (req.body || {}).source, device: (req.body || {}).device, question: (req.body || {}).question, choices: (req.body || {}).choices } : {}) }); }
   catch (e) { return res.status(500).json({ error: e.message }); }
   if (r.error) return res.status(400).json({ error: r.error });
   syncTicketTasks();
@@ -4477,6 +4479,9 @@ app.patch('/api/feedback/:id', (req, res) => {
   syncTicketTasks();
   res.json(result.item);
 });
+
+// Alex's answer to a ticket's question (admin only): saved on the ticket, which stays open and goes back to whoever asked.
+app.post('/api/feedback/:id/answer', require('./ticket-answer').makeAnswerHandler({ tickets, isAdmin: isAdminReq, sync: syncTicketTasks }));
 
 app.delete('/api/feedback/:id', (req, res) => {
   let r;
