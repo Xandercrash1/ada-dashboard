@@ -39,6 +39,14 @@ ada-home .h-task input { width: 20px; height: 20px; flex: none; margin: 0; accen
 ada-home .h-task span { min-width: 0; overflow-wrap: anywhere; }
 ada-home .h-task input:checked + span { color: var(--h-muted); text-decoration: line-through; }
 ada-home .h-late { flex: none; margin-left: auto; font-size: .8125rem; color: var(--h-warn); }
+ada-home .h-chore { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 48px; padding-block: 8px; }
+ada-home .h-chore-name { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+ada-home .h-chore-meta { flex: none; font-size: .8125rem; color: var(--h-muted); }
+ada-home .h-chore .h-late { margin-left: 0; }
+ada-home .h-chore .h-actions { margin-left: auto; }
+ada-home .h-chore .h-link { min-height: 44px; }
+ada-home ada-chore-board { display: grid; gap: 12px; }
+ada-home ada-chore-board > .h-actions { justify-content: flex-end; }
 ada-home .h-event { display: flex; gap: 12px; align-items: baseline; min-height: 48px; padding-block: 12px; }
 ada-home .h-event time { flex: none; min-width: 4.5rem; width: auto; white-space: nowrap; color: var(--h-muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 ada-home .h-event .h-who { flex: none; margin-left: auto; color: var(--h-muted); font-size: .75rem; }
@@ -161,6 +169,7 @@ class HomeView extends HTMLElement {
         <ul class="h-rows" data-r="mrows"></ul>
         <button type="button" class="h-link" data-r="mopen">Open meal plan</button>
       </section>
+      <section aria-labelledby="h-chores" data-r="chores" hidden><h2 id="h-chores">Chores</h2><ada-chore-board data-r="chboard"></ada-chore-board></section>
       <div class="h-cols">
         <section aria-labelledby="h-today"><h2 id="h-today">Today</h2>
           <p class="h-sum" data-r="sum" aria-live="polite"></p>
@@ -265,6 +274,7 @@ class HomeView extends HTMLElement {
     this.r.eadd.hidden = this.me.role === 'guest' || !this.me.username;
     this.drawHeader();
     this.loadWeather();
+    this.loadChores();
     this.loadTasks();
     this.loadHouse();
     this.loadPages();
@@ -275,6 +285,14 @@ class HomeView extends HTMLElement {
     if (this.isAdmin && this.me.username === 'alex') this.loadDeploys();
     if (this.isAdmin) this.loadDecisions();
     if (this.isAdmin && this.me.username === 'alex') this.loadOverdue();
+  }
+
+  // The shared chore board (fb-1798667828038; components/ChoreBoardWidget.js), directly above Today. Admin and 303
+  // accounts only, never guests; the server's role wall refuses guests too.
+  loadChores() {
+    const show = !!this.me && !!this.me.username && (this.me.role === 'admin' || this.me.role === '303');
+    this.r.chores.hidden = !show;
+    if (show && this.r.chboard && typeof this.r.chboard.load === 'function') this.r.chboard.load();
   }
 
   // Self-improvement loop (Alex, 2026-11-25): ideas the nightly loop proposed, each Approve / Decline / Later.

@@ -17,5 +17,6 @@ import './DocBodyWidget.js';
 import './TodoWidget.js';
 import './KanbanWidget.js';
 import './WeatherWidget.js';
+import './ChoreBoardWidget.js';   // before HomeView: Home's Chores section holds <ada-chore-board>
 import './HomeView.js';
 
