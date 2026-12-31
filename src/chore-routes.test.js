@@ -128,3 +128,14 @@ test('the midnight roll makes picks for every chore user', async () => {
   const s = JSON.parse(fs.readFileSync(path.join(dir, 'chore-board.json'), 'utf8'));
   assert.deepStrictEqual([s.date, s.users.alex.picks, s.users.pag.picks], [TODAY, ['t11'], ['t11']]);
 });
+
+test('review fix: a claim writes the board (with prevAssign) before the task changes hands', async () => {
+  const h = await harness([chore()]);
+  await h.pag('GET', '/api/chores/board');
+  const order = [];
+  const realTasks = store.writeTasks, realJson = store.atomicWriteJson;
+  store.writeTasks = (t) => { order.push('tasks'); return realTasks(t); };
+  store.atomicWriteJson = (f, d) => { if (f.endsWith('chore-board.json')) order.push(d.prevAssign && d.prevAssign.t12 ? 'board+prev' : 'board'); return realJson(f, d); };
+  try { assert.strictEqual((await h.pag('POST', '/api/chores/t12/claim')).status, 200); } finally { store.writeTasks = realTasks; store.atomicWriteJson = realJson; }
+  assert.deepStrictEqual(order, ['board+prev', 'tasks']);
+});

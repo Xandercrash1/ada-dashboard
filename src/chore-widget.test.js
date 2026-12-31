@@ -137,3 +137,26 @@ test('index.js loads the widget before HomeView', () => {
   const idx = fs.readFileSync(path.join(__dirname, '../public/components/index.js'), 'utf8');
   assert.ok(idx.indexOf("import './ChoreBoardWidget.js'") > 0 && idx.indexOf("import './ChoreBoardWidget.js'") < idx.indexOf("import './HomeView.js'"));
 });
+
+test('review fix: a chore completed on the board leaves Today at once; a task ticked in Today refreshes the board', async () => {
+  assert.match(homeSrc, /document\.addEventListener\('ada-chore-done', this\.onChoreDone\)/);
+  assert.match(homeSrc, /document\.removeEventListener\('ada-chore-done', this\.onChoreDone\)/);
+  assert.match(widgetSrc, /dispatchEvent\(new CustomEvent\('ada-chore-done'/);
+  let HomeView;
+  vm.runInNewContext(homeSrc, { document: { createElement: node }, HTMLElement: class {}, customElements: { define: (n, c) => { HomeView = c; } },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) });
+  const home = new HomeView();
+  let reloads = 0, boardLoads = 0;
+  home.me = { username: 'alex', role: 'admin' };
+  home.tasks = [{ id: 'c1', name: 'Vacuum' }, { id: 'x', name: 'Other' }];
+  home.doneIds = new Set();
+  home.events = [];
+  home.r = { tasks: node('ul'), all: node('button'), sum: node('p'), retry: node('button'), chores: node('section'), chboard: { load: () => { boardLoads += 1; } } };
+  home.loadTasks = () => { reloads += 1; };
+  home.choreDone('c1');
+  assert.deepStrictEqual([home.doneIds.has('c1'), reloads], [true, 1]);
+  const box = all(home.r.tasks).find(x => x.tag === 'input');
+  assert.deepStrictEqual([box.checked, box.disabled], [true, true], 'the Today box can\'t be ticked again');
+  await home.complete({ id: 'x', name: 'Other' }, node('input'));
+  assert.strictEqual(boardLoads, 1);
+});

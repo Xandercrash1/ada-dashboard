@@ -17,7 +17,7 @@
  *
  * State, data/chore-board.json:
  *   { date: 'YYYY-MM-DD', users: { alex: { picks: [ids], claimed: id|null, hiddenUntil: 'YYYY-MM-DD'|null } },
- *     prevAssign: { taskId: { owner, sharedWith, tags, by, at, lastCompleted } } }
+ *     prevAssign: { taskId: { owner, sharedWith, by, at, lastCompleted } } }   (users[x].dayPicks: that day's original picks)
  * Everything below is pure apart from create(), which reads and writes that file. Callers hold todoStore.withLock.
  */
 const fs = require('fs');
@@ -69,18 +69,26 @@ function normalize(raw, today) {
 }
 const userOf = (state, user) => state.users[user] || (state.users[user] = { picks: null, claimed: null, hiddenUntil: null });
 
+// Puts back who a chore was assigned to before the claim. Owner and sharedWith only, never tags: someone may have
+// unticked Chore since, and restoring old tags would re-add it (review 2026-12-31).
 function restore(t, pa) {
   t.owner = pa.owner;
   t.sharedWith = Array.isArray(pa.sharedWith) ? pa.sharedWith.slice() : [];
-  if (Array.isArray(pa.tags)) t.tags = pa.tags.slice();
+  t.updatedAt = new Date().toISOString();
 }
 
 /**
- * Notices claimed chores that were completed (here or on the Tasks tab) or reassigned, and tidies prevAssign.
- * Mutates `tasks` (the raw list) when a repeating chore goes back to its earlier assignment. Returns {tasksChanged}.
+ * Every way a claim ends other than Unclaim, wherever it happened (the board or the Tasks tab), and tidies prevAssign:
+ *   completed one-off (gone, in the completed log)  -> claim over, board hidden till tomorrow
+ *   deleted                                         -> claim over (nothing to restore)
+ *   completed repeating (lastCompleted moved)       -> earlier assignment back, board hidden till tomorrow
+ *   Chore unticked, or dated into the future        -> earlier assignment back, board stays
+ *   reassigned by someone on the Tasks tab          -> claim over, their assignment kept
+ * Mutates `tasks` (the raw list) when it restores. `wasCompleted(id)` tells completed from deleted. Returns {tasksChanged}.
  */
-function settle(state, tasks, today) {
+function settle(state, tasks, today, wasCompleted = () => true) {
   let tasksChanged = false;
+  let rolled = null;
   for (const [id, pa] of Object.entries(state.prevAssign)) {
     const t = tasks.find(x => x.id === id);
     const u = state.users[pa.by];
@@ -88,14 +96,17 @@ function settle(state, tasks, today) {
       delete state.prevAssign[id];
       if (u && u.claimed === id) { u.claimed = null; if (hide) u.hiddenUntil = nextDay(today); }
     };
-    if (!t) { clear(true); continue; }   // a one-off chore is removed when it's completed
+    if (!t) { clear(wasCompleted(id)); continue; }
+    if (sharing.ownerOf(t) !== pa.by) { clear(false); continue; }
     if (t.type === 'recurring' && (t.lastCompleted || null) !== (pa.lastCompleted || null)) {
-      // Repeating: the claim lasted one turn; back to whoever had it before (Alex's decision 2).
-      if (sharing.ownerOf(t) === pa.by) { restore(t, pa); t.updatedAt = new Date().toISOString(); tasksChanged = true; }
+      restore(t, pa); tasksChanged = true;   // the claim lasted one turn (Alex's decision 2)
       clear(true);
       continue;
     }
-    if (sharing.ownerOf(t) !== pa.by) clear(false);   // someone reassigned it on the Tasks tab: the claim is over
+    if (!rolled) rolled = engine.rollForward(tasks, today).tasks;
+    const r = rolled.find(x => x.id === id) || t;
+    const due = dueOf(r);
+    if (!isChore(t) || (due && due > today)) { restore(t, pa); tasksChanged = true; clear(false); }
   }
   return { tasksChanged };
 }
@@ -118,6 +129,7 @@ function ensurePicks(state, rolled, user, today) {
   if (Array.isArray(u.picks)) return false;
   u.picks = pickFor(rolled, user, today);
   if (u.claimed && !u.picks.includes(u.claimed)) u.picks.unshift(u.claimed);
+  u.dayPicks = u.picks.slice();   // the day's original picks, so an Unclaim can give a chore back to the other person
   return true;
 }
 
@@ -135,13 +147,14 @@ function prune(state, rolled, user, today) {
   const before = u.picks.length;
   u.picks = u.picks.filter(id => stillValid(state, byId.get(id), user, today));
   let changed = u.picks.length !== before;
-  if (u.claimed && !stillValid(state, byId.get(u.claimed), user, today)) { u.claimed = null; changed = true; }
+  // A dropped claim is settle()'s job (it restores the earlier assignment); a claim with no prevAssign left is stale.
+  if (u.claimed && !state.prevAssign[u.claimed]) { u.claimed = null; changed = true; }
   return changed;
 }
 
 /** All the day-keeping for one person, in order. Mutates state and maybe the raw tasks. */
-function refresh(state, tasks, user, today) {
-  const { tasksChanged } = settle(state, tasks, today);
+function refresh(state, tasks, user, today, wasCompleted) {
+  const { tasksChanged } = settle(state, tasks, today, wasCompleted);
   rollDay(state, today);
   const rolled = engine.rollForward(tasks, today).tasks;
   ensurePicks(state, rolled, user, today);
@@ -183,7 +196,7 @@ function claim(state, tasks, user, id, today, nameOf = (x) => x) {
   if (u.claimed) return err(409, 'Finish or unclaim your current chore first.');
   if (u.hiddenUntil && today < u.hiddenUntil) return err(409, 'You’re done for today.');
   const v = sharing.view(t);
-  state.prevAssign[id] = { owner: v.owner, sharedWith: v.sharedWith, tags: Array.isArray(t.tags) ? t.tags.slice() : [], by: user, at: today, lastCompleted: t.lastCompleted || null };
+  state.prevAssign[id] = { owner: v.owner, sharedWith: v.sharedWith, by: user, at: today, lastCompleted: t.lastCompleted || null };
   t.owner = user;
   t.sharedWith = [];
   if (Array.isArray(t.tags)) t.tags = t.tags.filter(x => !sharing.isShareTag(x));   // old username tags would keep it shared
@@ -199,9 +212,14 @@ function unclaim(state, tasks, user, id) {
   const pa = state.prevAssign[id];
   if (!pa || pa.by !== user || u.claimed !== id) return err(409, 'You haven’t claimed that chore.');
   const t = tasks.find(x => x.id === id);
-  if (t) { restore(t, pa); t.updatedAt = new Date().toISOString(); }
+  if (t) restore(t, pa);
   delete state.prevAssign[id];
   u.claimed = null;
+  // Back on the other boards too, where it was one of that day's picks (picks keep their midnight order).
+  for (const [name, o] of Object.entries(state.users)) {
+    if (name === user || !o || !Array.isArray(o.picks) || !Array.isArray(o.dayPicks) || !o.dayPicks.includes(id) || o.picks.includes(id)) continue;
+    o.picks = o.dayPicks.filter(x => x === id || o.picks.includes(x));
+  }
   return { ok: true };
 }
 
@@ -230,8 +248,16 @@ function withChoreTag(tags, on) {
 
 function create({ dataDir, store }) {
   const file = path.join(dataDir, 'chore-board.json');
+  // A missing file is a fresh board. An unreadable one is kept aside (never overwritten) and the board starts fresh.
   function read(today) {
-    try { return normalize(JSON.parse(fs.readFileSync(file, 'utf8')), today); } catch (e) { return emptyState(today); }
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return emptyState(today); throw e; }
+    try { return normalize(JSON.parse(raw), today); } catch (e) {
+      const aside = `${file}.bad-${Date.now()}`;
+      try { fs.renameSync(file, aside); } catch (_) { /* already moved */ }
+      console.error(`[chores] chore-board.json was unreadable; kept as ${path.basename(aside)} and started fresh`);
+      return emptyState(today);
+    }
   }
   function write(state) { store.atomicWriteJson(file, state); }
   return { file, read, write };
@@ -254,6 +280,7 @@ const BOARD_ROLES = ['admin', '303'];
 function createApi({ store, automation, validate, view = (t) => t, ownerName, roleOf, nameOf = (x) => x, users = () => [], dataDir, clock = () => new Date() }) {
   const file = create({ dataDir, store });
   const todayNow = () => engine.todayString(clock());
+  const wasCompleted = (id) => { try { return store.readCompleted().some(c => c.taskId === id); } catch (e) { return true; } };
   const who = (req, res) => {
     const user = ownerName(req);
     if (!user || !BOARD_ROLES.includes(roleOf(req))) { res.status(403).json({ error: 'Not available for your account.' }); return null; }
@@ -265,18 +292,22 @@ function createApi({ store, automation, validate, view = (t) => t, ownerName, ro
       const today = todayNow();
       let tasks = store.readTasks();
       const state = file.read(today);
-      const before = JSON.stringify(state);
-      let { tasksChanged, rolled } = refresh(state, tasks, user, today);
-      const ctx = { state, tasks, today, rolled, user, dirty: false };
+      let saved = JSON.stringify(state);
+      const saveState = () => { const now = JSON.stringify(state); if (now !== saved) { file.write(state); saved = now; } };
+      // Write order keeps a crash safe: a claim saves prevAssign BEFORE the task changes hands; a restore puts the
+      // task back BEFORE prevAssign is dropped. Either half alone is tidied by settle() on the next load.
+      let { tasksChanged, rolled } = refresh(state, tasks, user, today, wasCompleted);
+      const ctx = { state, tasks, today, rolled, user, dirty: false, stateFirst: false };
       if (tasksChanged) store.writeTasks(tasks);
+      saveState();
       const out = fn(ctx);
-      if (ctx.dirty) store.writeTasks(ctx.tasks);
+      if (ctx.dirty) { if (ctx.stateFirst) saveState(); store.writeTasks(ctx.tasks); }
       if (ctx.reread) {   // completeLocked wrote the tasks itself: look again, so a claimed chore settles now
         tasks = store.readTasks();
-        ({ tasksChanged, rolled } = refresh(state, tasks, user, today));
+        ({ tasksChanged, rolled } = refresh(state, tasks, user, today, wasCompleted));
         if (tasksChanged) store.writeTasks(tasks);
       }
-      if (JSON.stringify(state) !== before) file.write(state);
+      saveState();
       return { out, board: boardFor(state, rolled, user, today) };
     });
   }
@@ -308,7 +339,7 @@ function createApi({ store, automation, validate, view = (t) => t, ownerName, ro
       try {
         send(res, session(user, (ctx) => {
           const r = claim(ctx.state, ctx.tasks, user, req.params.id, ctx.today, nameOf);
-          if (r.ok) { ctx.dirty = true; ctx.rolled = engine.rollForward(ctx.tasks, ctx.today).tasks; }
+          if (r.ok) { ctx.dirty = true; ctx.stateFirst = true; ctx.rolled = engine.rollForward(ctx.tasks, ctx.today).tasks; }
           return r;
         }));
       } catch (e) { fail(res, e); }
@@ -351,8 +382,8 @@ function createApi({ store, automation, validate, view = (t) => t, ownerName, ro
         const today = todayNow();
         const tasks = store.readTasks();
         const state = file.read(today);
-        const { tasksChanged } = settle(state, tasks, today);
-        if (tasksChanged) store.writeTasks(tasks);
+        const { tasksChanged } = settle(state, tasks, today, wasCompleted);
+        if (tasksChanged) store.writeTasks(tasks);   // restores: the task first, then the state below
         rollDay(state, today);
         const rolled = engine.rollForward(tasks, today).tasks;
         for (const u of users()) { ensurePicks(state, rolled, u, today); prune(state, rolled, u, today); }

@@ -187,3 +187,72 @@ test('msToMidnight lands just after the next Eastern midnight', () => {
   const ms = cb.msToMidnight(at);
   assert.ok(ms > 3600000 && ms < 3600000 + 10000, String(ms));
 });
+
+test('review fix: a claim dropped because Chore was unticked or the date moved puts the earlier assignment back (never tags)', () => {
+  const s = cb.emptyState(TODAY);
+  const a = chore(), b = chore({ type: 'scheduled', dueDate: TODAY }), c = chore();
+  const tasks = [a, b, c];
+  view(s, tasks, 'pag');
+  cb.claim(s, tasks, 'pag', a.id, TODAY);
+  a.tags = [];   // Chore unticked on the Tasks tab
+  let v = view(s, tasks, 'pag');
+  assert.deepStrictEqual([a.owner, a.sharedWith, a.tags, v.claimed], ['alex', ['pag'], [], null]);
+  assert.strictEqual(s.prevAssign[a.id], undefined);
+  assert.strictEqual(v.hidden, false);
+  cb.claim(s, tasks, 'pag', b.id, TODAY);
+  b.dueDate = '2027-03-01';   // moved into the future
+  v = view(s, tasks, 'pag');
+  assert.deepStrictEqual([b.owner, b.sharedWith, v.claimed, s.prevAssign[b.id]], ['alex', ['pag'], null, undefined]);
+  assert.deepStrictEqual(ids(v), [c.id]);
+});
+
+test('review fix: a claimed chore that is deleted (not completed) just ends the claim; the board stays', () => {
+  const s = cb.emptyState(TODAY);
+  const a = chore(), b = chore();
+  const tasks = [a, b];
+  view(s, tasks, 'alex');
+  cb.claim(s, tasks, 'alex', a.id, TODAY);
+  tasks.splice(0, 1);
+  cb.settle(s, tasks, TODAY, () => false);
+  const v = view(s, tasks, 'alex');
+  assert.deepStrictEqual([v.hidden, v.claimed, ids(v), Object.keys(s.prevAssign)], [false, null, [b.id], []]);
+});
+
+test('review fix: a completed repeating claim restores owner and sharedWith but not old tags', () => {
+  const s = cb.emptyState(TODAY);
+  const r = chore({ type: 'recurring', frequency: 'Daily', nextDue: TODAY, tags: ['chore', 'bob'] });
+  const tasks = [r];
+  view(s, tasks, 'pag');
+  cb.claim(s, tasks, 'pag', r.id, TODAY);
+  tasks[0].tags = ['chore'];
+  completeIn(tasks, r.id);
+  view(s, tasks, 'pag');
+  assert.deepStrictEqual([tasks[0].owner, tasks[0].sharedWith, tasks[0].tags], ['alex', ['pag', 'bob'], ['chore']]);
+});
+
+test('review fix: Unclaim gives the chore back to the other person if it was one of their picks that day', () => {
+  const s = cb.emptyState(TODAY);
+  const a = chore(), b = chore(), c = chore();
+  const tasks = [a, b, c];
+  view(s, tasks, 'alex'); view(s, tasks, 'pag');
+  cb.claim(s, tasks, 'pag', b.id, TODAY);
+  assert.deepStrictEqual(ids(view(s, tasks, 'alex')), [a.id, c.id]);
+  cb.unclaim(s, tasks, 'pag', b.id);
+  assert.deepStrictEqual(ids(view(s, tasks, 'alex')), [a.id, b.id, c.id], 'back in its midnight place');
+  completeIn(tasks, a.id);
+  view(s, tasks, 'alex');
+  cb.claim(s, tasks, 'pag', c.id, TODAY);
+  cb.unclaim(s, tasks, 'pag', c.id);
+  assert.deepStrictEqual(ids(view(s, tasks, 'alex')), [b.id, c.id], 'a chore done meanwhile does not come back');
+});
+
+test('review fix: an unreadable chore-board.json is kept aside, not overwritten', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chores-bad-'));
+  fs.writeFileSync(path.join(dir, 'chore-board.json'), '{not json');
+  const s = cb.create({ dataDir: dir, store: { atomicWriteJson: (f, d) => fs.writeFileSync(f, JSON.stringify(d)) } });
+  const orig = console.error; console.error = () => {};
+  try { assert.deepStrictEqual(s.read(TODAY), cb.emptyState(TODAY)); } finally { console.error = orig; }
+  const bad = fs.readdirSync(dir).filter(f => f.startsWith('chore-board.json.bad-'));
+  assert.strictEqual(bad.length, 1);
+  assert.strictEqual(fs.readFileSync(path.join(dir, bad[0]), 'utf8'), '{not json');
+});

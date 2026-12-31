@@ -248,12 +248,16 @@ class HomeView extends HTMLElement {
     // A phone or tablet left open comes back without a tab switch. closest(): other tabs hide a parent, not this element.
     this.onVisible = () => { if (document.visibilityState === 'visible' && !this.closest('.hidden')) this.show(); };
     document.addEventListener('visibilitychange', this.onVisible);
+    // A chore completed on the chore board leaves Today at once, so it can't be ticked (and rolled forward) twice.
+    this.onChoreDone = (e) => this.choreDone(e && e.detail && e.detail.id);
+    document.addEventListener('ada-chore-done', this.onChoreDone);
   }
 
   disconnectedCallback() {
     clearInterval(this.photoTimer);
     if (this.depTimer) clearTimeout(this.depTimer);
     document.removeEventListener('visibilitychange', this.onVisible);
+    document.removeEventListener('ada-chore-done', this.onChoreDone);
     this.closeTalk();
   }
 
@@ -855,6 +859,13 @@ class HomeView extends HTMLElement {
     } catch (e) { /* the date alone is fine */ }
   }
 
+  // The chore board completed task `id`: show it done in Today straight away, then reload Today from the server.
+  choreDone(id) {
+    if (!id) return;
+    if ((this.tasks || []).some(t => t.id === id)) { this.doneIds.add(id); this.drawTasks(); this.drawSummary(); }
+    this.loadTasks();
+  }
+
   async loadTasks() {
     try {
       const v = await getJson('/api/todo');
@@ -927,7 +938,12 @@ class HomeView extends HTMLElement {
       }
       ok = res.ok;
     } catch (e) { /* handled below */ }
-    if (ok) { if (deploying) this.r.sum.textContent = 'Deploying…'; return; }
+    if (ok) {
+      if (deploying) this.r.sum.textContent = 'Deploying…';
+      // Ticked here: the chore board drops it too (and hides if it was the claimed chore).
+      if (this.r.chores && !this.r.chores.hidden && this.r.chboard && typeof this.r.chboard.load === 'function') this.r.chboard.load();
+      return;
+    }
     if (cancelled) {
       this.doneIds.delete(task.id);
       box.checked = false;
