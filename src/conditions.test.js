@@ -46,7 +46,7 @@ test('server.js folds feed-error titles over the reporter\'s own key and resolve
   const src = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
   assert.match(src, /dedupeKey: condKey \|\| \(trusted \? dedupeKey : undefined\)/);
   assert.match(src, /conditions\.rememberAlias\(tickets, condKey, dedupeKey, out\.outcome\)/);
-  assert.match(src, /if \(!r\.item\) r = conditions\.resolveAlias\(tickets, String\(dedupeKey\), why\)/);
+  assert.match(src, /const a = conditions\.resolveAlias\(tickets, String\(dedupeKey\), why\);[^\n]*\n\s*if \(!r\.item\) r = a;/);
   assert.match(src, /conditions\.routes\(\{ conds: conditions\.open\(DATA_DIR\), tickets, isAdminReq/);
 });
 
@@ -87,6 +87,24 @@ test('a folded ticket closes itself once every folded wording has gone quiet, no
   assert.strictEqual(t.status, 'done');
   assert.strictEqual(t.condAliases, undefined);
   assert.strictEqual(C.resolveAlias(tickets, 'loop:err303:zzz').item, null);   // unknown key: nothing happens
+});
+
+// The /api/feedback/resolve path, as server.js runs it: resolve the key itself, and always drop it from a cond: ticket too.
+function resolveRoute(tickets, key, why) {
+  let r = tickets.resolve(key, { note: why });
+  const a = C.resolveAlias(tickets, key, why);
+  if (!r.item) r = a;
+  return r;
+}
+
+test('resolving a key that also has an old per-wording ticket still clears it from the cond: ticket (review 2026-12-31)', () => {
+  const { tickets } = stores();
+  tickets.create({ type: 'bug', title: 'old 303 error', body: 'x', dedupeKey: 'loop:err303:old', source: 'loop' });   // pre-deploy ticket
+  feedback(tickets, '303 Home: error: alerts fetch failed: status 502 (fetch_alerts)', 'loop:err303:old');
+  assert.deepStrictEqual(condTickets(tickets)[0].condAliases, ['loop:err303:old']);
+  const r = resolveRoute(tickets, 'loop:err303:old', 'quiet 14 days');
+  assert.strictEqual(r.item.dedupeKey, 'loop:err303:old');   // the old ticket closed
+  assert.strictEqual(condTickets(tickets)[0].status, 'done');   // and the cond: ticket closed too: its only alias is gone
 });
 
 test('a reopened folded ticket starts a fresh alias list (stale keys from the last round can\'t hold it open)', () => {

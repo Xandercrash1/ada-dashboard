@@ -4480,7 +4480,10 @@ app.post('/api/feedback/resolve', (req, res) => {
   try {
     const why = note ? String(note).slice(0, 300) : undefined;
     let r = tickets.resolve(String(dedupeKey), { note: why });
-    if (!r.item) r = conditions.resolveAlias(tickets, String(dedupeKey), why);   // a key folded into a cond: ticket (fb-1798084984645)
+    // Always drop the key from any cond: ticket it was folded into too, even when an old per-wording ticket with the same key
+    // closed above; otherwise the alias stays and the cond: ticket never closes itself (review 2026-12-31).
+    const a = conditions.resolveAlias(tickets, String(dedupeKey), why);   // fb-1798084984645
+    if (!r.item) r = a;
     if (r.item) syncTicketTasks();
     res.json({ closed: !!r.item, item: r.item });
   } catch (e) { res.status(500).json({ error: e.message }); }
