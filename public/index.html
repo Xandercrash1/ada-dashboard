@@ -1209,6 +1209,11 @@
           <textarea id="todo-notes" rows="3" maxlength="20000"class="w-full bg-black/20 border border-white/5 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition-colors resize-none" placeholder="Optional details or context..." autocomplete="off"></textarea>
         </div>
 
+        <!-- Chore toggle (fb-1798667828038): a 'chore' tag puts the task on Home's shared chore board. -->
+        <label class="flex items-center gap-2 text-xs text-gray-300 py-1 cursor-pointer select-none">
+          <input type="checkbox" id="todo-chore" class="w-4 h-4 rounded text-indigo-600 focus:ring-0"> Chore <span class="font-normal text-gray-500">— show it on the Home chore board</span>
+        </label>
+
         <div id="todo-people-wrap">
           <label class="block text-xs font-semibold text-gray-300 mb-1">Shared with <span id="todo-people-note" class="font-normal text-gray-500">— only you and admins see it unless you pick someone</span></label>
           <div id="todo-people" class="flex flex-wrap gap-1.5"></div>
@@ -2564,6 +2569,8 @@
         document.getElementById('todo-backlog-added').value = t.added || '';
       }
 
+      document.getElementById('todo-chore').checked = !!t.chore;
+      document.getElementById('todo-chore').dataset.known = typeof t.chore === 'boolean' ? '1' : '';   // a task copy without the flag must not untag on save
       renderTodoPeoplePicker(t);
       document.getElementById('add-todo-modal').classList.remove('hidden');
     }
@@ -2584,6 +2591,10 @@
         type,
         notes: document.getElementById('todo-notes').value.trim(),
       };
+      // Chore toggle: adds or removes the 'chore' tag (server: choreBoard.withChoreTag). Left out when editing a task copy that
+      // didn't say whether it's a chore, unless the box is ticked, so an unknown never removes the tag.
+      const choreBox = document.getElementById('todo-chore');
+      if (!todoEditingId || choreBox.dataset.known === '1' || choreBox.checked) payload.chore = choreBox.checked;
       const editing = todoEditingId ? (todoAllTasks.find(x => x.id === todoEditingId) ||
         (todoView && [...(todoView.pastDue || []), ...(todoView.today || []), ...(todoView.upcoming || [])].find(x => x.id === todoEditingId))) : null;
       if (!editing || canShareItem(editing)) payload.sharedWith = todoPickedShares();
