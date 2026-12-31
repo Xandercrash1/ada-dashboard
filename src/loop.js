@@ -35,6 +35,7 @@ function rule(tickets, { start = startDeploy } = {}) {
     const tk = tickets.read().find((i) => i.id === task.autoKey);
     if (!tk || isClosed(tk) || tk.stage !== 'ready') return undefined;   // nothing waiting (safe to run twice)
     tickets.update(tk.id, { stage: 'deploying', notes: noteOn(tk, `[loop] ${new Date().toISOString()}: Alex ticked "Deploy" (confirmed); deploying.`) });
+    if (ctx.markActed) ctx.markActed();   // for Undo (a Deploy tick is never undone; this keeps the record honest)
     let why;
     try { why = start(tk.id); } catch (e) { why = `the deploy runner could not be started (${e.message})`; }
     if (why) {   // never leave it at "deploying" with nothing running (test review 2026-11-25): back to ready, and tell Alex

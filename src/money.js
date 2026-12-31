@@ -647,11 +647,12 @@ function autopayFromTaskName(name) {
  * Returns nothing: it never changes tasks.
  */
 function autopayRule(dataDir) {
-  return function moneyAutopay(task) {
+  return function moneyAutopay(task, _tasks, ctx) {
     if (!task || task.autoKind !== 'subcard-autopay') return undefined;
     const cents = autopayFromTaskName(task.name);
     if (cents === null) throw new Error('money-autopay: no amount in the task name');   // retried, then dead-lettered with a ticket
     create({ dataDir }).setSubscriptionAutopay(cents, 'set when the Subscriptions autopay task was checked off', { maxWaitMs: 1000 });   // never holds the todo lock long
+    if (ctx && ctx.markActed) ctx.markActed();   // for Undo: this isn't reversed, so it is reported
     return undefined;
   };
 }
@@ -662,11 +663,12 @@ function autopayRule(dataDir) {
  * received. Safe to run twice (a received payback is skipped). Never logs the amount. Takes only the money lock.
  */
 function paybackRule(dataDir) {
-  return function moneyPayback(task) {
+  return function moneyPayback(task, _tasks, ctx) {
     if (!task || typeof task.id !== 'string') return undefined;
     const m = create({ dataDir });
     if (!m.read().expectedPaybacks.some(p => p.taskId === task.id && !p.receivedAt)) return undefined;
     m.withLock(() => m.receivePayback(task.id), { maxWaitMs: 1000 });
+    if (ctx && ctx.markActed) ctx.markActed();   // for Undo: this isn't reversed, so it is reported
     return undefined;
   };
 }

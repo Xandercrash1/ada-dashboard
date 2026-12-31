@@ -73,7 +73,7 @@ function removeFromRegistry(file, id) {
 
 // The registered rule. Dependencies are injectable for tests.
 function rule({ dataDir, pendingDir, log = console.log, today = () => require('./todo-engine').todayString() } = {}) {
-  return function onComplete(task, tasks) {
+  return function onComplete(task, tasks, ctx) {
     if (!task || !task.id) return undefined;
     const regFile = path.join(dataDir, 'pages.json');
     let pages;
@@ -85,6 +85,7 @@ function rule({ dataDir, pendingDir, log = console.log, today = () => require('.
       const r = removePage(pg, { dataDir, pendingDir, date: today() });
       removeFromRegistry(regFile, pg.id);
       log(`[page-cleanup] removed page ${pg.id} (tasks done: ${ids.join(', ')}) -> Trash Pending "${r.folder}"`);
+      if (ctx && ctx.markActed) ctx.markActed();   // for Undo: the page stays in Trash Pending, so it is reported
     }
     return undefined;   // tasks unchanged
   };

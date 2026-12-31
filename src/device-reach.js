@@ -60,10 +60,10 @@ function add(dataDir, from, to) {
 
 // Rule: Alex checked off "Set up SSH from X to Y" -> X reaches Y from now on.
 function rule(dataDir) {
-  return (task) => {
+  return (task, _tasks, ctx) => {
     if (task.autoKind !== KIND || !/^[a-z0-9]+>[a-z0-9]+$/.test(task.autoKey || '')) return undefined;
     const [from, to] = task.autoKey.split('>');
-    if (add(dataDir, from, to)) console.log(`[device-reach] ${from} now reaches ${to} over SSH`);
+    if (add(dataDir, from, to)) { console.log(`[device-reach] ${from} now reaches ${to} over SSH`); if (ctx && ctx.markActed) ctx.markActed(); }   // markActed: for Undo
     return undefined;
   };
 }
