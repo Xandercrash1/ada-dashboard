@@ -261,6 +261,7 @@ class TodoWidget extends HTMLElement {
       return;
     }
     this.showError(null);
+    if (window.showUndoToast) window.showUndoToast({ id, result: r.data, onUndone: () => this.refreshAll() });   // fb-1797884397511
     await this.refreshAll();
   }
 

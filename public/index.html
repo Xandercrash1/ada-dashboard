@@ -89,6 +89,7 @@
   <script type="module" src="/components/index.js"></script>
   <script src="/error-report.js"></script><!-- sends this page's JS errors to the nightly loop (2026-11-25) -->
   <script src="/components/BubbleManager.js"></script>
+  <script src="/components/TaskUndo.js"></script><!-- Undo toast after a tick + Recently completed list (fb-1797884397511) -->
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
   <script src="/vendor/marked/marked.min.js"></script>
@@ -437,6 +438,7 @@
         <div id="todo-daily-container" class="space-y-4">
           <div class="text-center py-16 text-gray-500 text-xs">Loading TODO...</div>
         </div>
+        <div id="todo-recent-completed"></div>
       </div>
 
       <!-- MANAGE SUB-VIEW: flat list, filters, edit/delete -->
@@ -1958,6 +1960,11 @@
       }
       renderTodoDaily();
       updateTodoBadge();
+      if (window.renderRecentCompleted) window.renderRecentCompleted(document.getElementById('todo-recent-completed'), { onChange: refreshTodoAfterUndo });
+    }
+    async function refreshTodoAfterUndo() {
+      await loadTodoDaily();
+      if (todoSubTab === 'manage' || todoAllTasks.length) await loadTodoManage();
     }
     function updateTodoBadge() {
       const count = todoView ? (todoView.pastDue || []).length + (todoView.today || []).length : 0;
@@ -2209,6 +2216,7 @@
         alert('Failed to complete task' + (result.data && result.data.error ? ': ' + result.data.error : '.'));
         return;
       }
+      if (window.showUndoToast) window.showUndoToast({ id, result: result.data, onUndone: refreshTodoAfterUndo });   // fb-1797884397511
       await loadTodoDaily();
       if (todoSubTab === 'manage' || todoAllTasks.length) await loadTodoManage();
     }

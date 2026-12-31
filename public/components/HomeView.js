@@ -937,6 +937,8 @@ class HomeView extends HTMLElement {
         }
       }
       ok = res.ok;
+      // Undo for an accidental tick (fb-1797884397511); TaskUndo.js skips Deploy tasks.
+      if (ok && !deploying && window.showUndoToast) window.showUndoToast({ id: task.id, name: task.name, result: await res.json().catch(() => null), onUndone: () => { this.doneIds.delete(task.id); return this.loadTasks(); } });
     } catch (e) { /* handled below */ }
     if (ok) {
       if (deploying) this.r.sum.textContent = 'Deploying…';
