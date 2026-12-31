@@ -1256,7 +1256,8 @@ userProjectsApi.mount(app, { ownerName, isAdminReq, people: () => taskPeople() }
 const foodLookup = require('./food-lookup').create();
 foodLookup.mount(app);   // USDA nutrient lookup for those pages (ada.lookupFood)
 const nutritionApi = require('./nutrition').create({ dataDir: DATA_DIR, limits: aiLimits, lookup: (q, brands) => foodLookup.lookup(q, brands) });
-nutritionApi.mount(app, { ownerName });   // Nutrition tab: per-person food log, targets, Coach (admin + 303)
+let kitchenApi = null;   // set below; the Nutrition "From Kitchen" list reads recipes through it (read-only)
+nutritionApi.mount(app, { ownerName, kitchenRecipes: (req) => (kitchenApi ? kitchenApi.recipesWithPer(['admin', '303'].includes(req.user && req.user.role) ? 'house' : ownerName(req)) : []) });   // Nutrition tab: per-person food log, targets, Coach (admin + 303)
 // Kitchen to Nutrition (Alex, 2026-11-25): Kitchen's "Who ate?" logs a cooked meal into each chosen person's food log.
 // Not a route: kitchen.js calls nutrition.js directly, which writes only for the caller or people who opted in, and returns only ok/refused.
 const kitchenHousehold = {
@@ -1264,7 +1265,8 @@ const kitchenHousehold = {
   optedIn: (username) => nutritionApi.household.optedIn(username),
   log: (args) => nutritionApi.household.logShared(args),
 };
-require('./kitchen').create({ dataDir: DATA_DIR, limits: aiLimits, household: kitchenHousehold }).mount(app, { ownerName });   // Kitchen tab: inventory, meal planner, assistant (prototype, 2026-11-24)
+kitchenApi = require('./kitchen').create({ dataDir: DATA_DIR, limits: aiLimits, household: kitchenHousehold });
+kitchenApi.mount(app, { ownerName });   // Kitchen tab: inventory, meal planner, assistant (prototype, 2026-11-24)
 errorReport.mount(app);   // POST /api/client-error: browser errors for the nightly loop (public/error-report.js)
 subscriptions.mount(app, { isAdminReq, completeScheduled: completeTaskLocked });   // Subscriptions page: admin only, checked on each route (no non-admin allowlist line on purpose)
 moneyApi.mount(app);   // Money page API: alex session only (gate before requireAuth + a second check in money.js); non-admins never reach authorizeRole's allowlist

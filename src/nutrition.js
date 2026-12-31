@@ -835,7 +835,7 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
     return results;
   }
 
-  function mount(app, { ownerName }) {
+  function mount(app, { ownerName, kitchenRecipes = null }) {
     const express = require('express');
     const router = express.Router();
     const guard = (fn) => async (req, res) => {
@@ -849,6 +849,9 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
       }
     };
     const findById = (list, id) => list.find((x) => x.id === id);
+
+    // Read-only: the household's Kitchen recipes that have per-serving calories, to pre-fill the add-food sheet.
+    router.get('/kitchen-recipes', guard((req, res) => res.json(kitchenRecipes ? kitchenRecipes(req) : [])));
 
     router.get('/profile', guard((req, res, user) => {
       const d = load(user);

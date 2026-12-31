@@ -176,6 +176,10 @@
       results: [], q: '', searching: false, searchErr: '', chosen: null, portion: 0, saveFood: false, source: e ? e.source : 'manual',
     };
     render();
+    if (!e) {
+      const s = S.sheet;
+      api('/api/nutrition/kitchen-recipes').then((list) => { S.kitchen = Array.isArray(list) ? list : []; if (S.sheet === s) keepScroll(render); }).catch(() => {});
+    }
   }
   function sheetHtml() {
     const s = S.sheet; if (!s) return '';
@@ -184,6 +188,7 @@
     const field = (k, l, u) => `<div><label class="${label}" for="nf-${k}">${l} (${u})</label><input id="nf-${k}" data-f="per.${k}" type="number" inputmode="decimal" min="0" step="any" class="${input}" value="${esc(s.per[k])}"></div>`;
     const results = s.results.map((f, i) => `<button data-act="pick" data-i="${i}" class="w-full text-left px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 ${s.chosen && s.chosen.id === f.id ? 'ring-2 ring-indigo-500' : ''}"><span class="block text-sm font-medium">${esc(f.name)}${f.brand ? ' <span class="text-gray-500 font-normal">· ' + esc(f.brand) + '</span>' : ''}</span><span class="block text-xs text-gray-500 dark:text-gray-400">per 100 g: ${r0(f.per100.calories)} kcal · P ${r0(f.per100.protein)} · C ${r0(f.per100.carbs)} · F ${r0(f.per100.fat)}</span></button>`).join('');
     const myFoods = S.foods.length ? `<div><div class="${label}">My foods</div><div class="flex flex-wrap gap-2">${S.foods.map((f, i) => `<span class="inline-flex items-stretch max-w-full rounded-full border border-gray-300 dark:border-white/10 overflow-hidden"><button data-act="myfood" data-i="${i}" class="pl-3 pr-1 py-2 min-w-0 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5 min-h-[40px]">${esc(f.name)}</button><button data-act="del-food" data-id="${esc(f.id)}" class="shrink-0 min-w-[40px] text-lg leading-none text-gray-500 dark:text-gray-400 hover:text-rose-500" aria-label="Remove ${esc(f.name)} from My foods">&times;</button></span>`).join('')}</div></div>` : '';
+    const kitchenFoods = (S.kitchen && S.kitchen.length) ? `<div><div class="${label}">From Kitchen</div><div class="flex flex-wrap gap-2">${S.kitchen.map((f, i) => `<button data-act="kfood" data-i="${i}" class="px-3 py-2 min-h-[40px] text-left text-sm rounded-full border border-gray-300 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5">${esc(f.name)} <span class="text-gray-500">· ${r0(f.per.calories)} kcal</span></button>`).join('')}</div></div>` : '';
     return `<div class="fixed inset-0 z-[1100] bg-black/70 flex items-end sm:items-center justify-center" data-act="sheet-bg">
       <div class="bg-white dark:bg-dark-card w-full sm:max-w-lg max-h-[94vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 space-y-4" role="dialog" aria-modal="true" aria-label="${s.id ? 'Edit food' : 'Add food'}">
         <div class="flex items-center justify-between"><h3 class="font-semibold text-lg">${s.id ? 'Edit food' : 'Add food'}</h3><button data-act="sheet-close" class="px-3 py-2 text-2xl leading-none" aria-label="Close">&times;</button></div>
@@ -191,7 +196,7 @@
         <div><label class="${label}" for="nf-meal">Meal</label><select id="nf-meal" data-f="meal" class="${input}">${MEALS.map(([m, n]) => `<option value="${m}" ${s.meal === m ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
         ${s.id ? '' : `<div><label class="${label}" for="nf-q">Search foods (USDA)</label><div class="flex gap-2"><input id="nf-q" data-f="q" type="search" enterkeyhint="search" placeholder="e.g. banana, oats, chicken breast" class="${input}" value="${esc(s.q)}"><button data-act="search" class="${primary}" aria-label="Search">${s.searching ? '<i class="fa-solid fa-spinner fa-spin"></i>' : '<i class="fa-solid fa-magnifying-glass"></i>'}</button></div>
           <label class="mt-2 flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><input type="checkbox" data-f="brands" ${s.brands ? 'checked' : ''}> Include packaged / brand-name foods</label></div>
-          ${results ? `<div class="space-y-2">${results}</div>` : ''}${myFoods}`}
+          ${results ? `<div class="space-y-2">${results}</div>` : ''}${myFoods}${kitchenFoods}`}
         ${s.chosen ? `<div><label class="${label}" for="nf-portion">Portion</label><select id="nf-portion" data-f="portion" class="${input}">${s.chosen.portions.map((p, i) => `<option value="${i}" ${s.portion === i ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></div>` : ''}
         <div class="grid grid-cols-2 gap-3"><div class="col-span-2"><label class="${label}" for="nf-name">Food</label><input id="nf-name" data-f="name" class="${input}" value="${esc(s.name)}" maxlength="120"></div>
           <div><label class="${label}" for="nf-servings">Servings</label><input id="nf-servings" data-f="servings" type="number" inputmode="decimal" min="0.01" step="any" class="${input}" value="${esc(s.servings)}"></div>
@@ -906,6 +911,7 @@
     if (a === 'sheet-close') { S.sheet = null; return render(); }
     if (a === 'search') return doSearch();
     if (a === 'pick') { const s = S.sheet; s.chosen = s.results[Number(t.dataset.i)]; s.portion = 0; s.name = s.chosen.name + (s.chosen.brand ? ' (' + s.chosen.brand + ')' : ''); s.servings = 1; s.source = 'usda'; applyPortion(); return keepScroll(render); }
+    if (a === 'kfood') { const f = (S.kitchen || [])[Number(t.dataset.i)]; const s = S.sheet; if (!f || !s) return; s.chosen = null; s.name = f.name; s.serving = f.serving; s.per = Object.assign({ calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '' }, f.per); s.servings = 1; s.source = 'kitchen'; return keepScroll(render); }
     if (a === 'myfood') { const f = S.foods[Number(t.dataset.i)]; const s = S.sheet; s.chosen = null; s.name = f.name; s.serving = f.serving; s.per = Object.assign({}, f.per); s.servings = 1; s.source = 'myfood'; return keepScroll(render); }
     if (a === 'del-food') return deleteFood(t.dataset.id);
     if (a === 'save-entry') return saveEntry();

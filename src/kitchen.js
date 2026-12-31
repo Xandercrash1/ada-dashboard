@@ -648,7 +648,13 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     app.use('/api/kitchen', router);
   }
 
-  return { mount, load, save, stateView, applyBlock, system, splitBlock, review };
+  // Recipes in one kitchen that have per-serving calories: { id, name, servings, serving, per }. Read-only.
+  function recipesWithPer(user) {
+    return load(user).recipes.filter((r) => r.per && Number.isFinite(Number(r.per.calories)))
+      .map((r) => ({ id: r.id, name: r.name, servings: r.servings, serving: '1 serving', per: { ...r.per } }));
+  }
+
+  return { mount, load, save, stateView, applyBlock, system, splitBlock, review, recipesWithPer };
 }
 
 // Gemini Flash (free tier, so the item NAME only: nothing about the person). It may only answer with a type id from
