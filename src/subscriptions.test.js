@@ -587,6 +587,15 @@ check('patch validate: price null ok, notes 500 ok', [subs.validatePatch({ price
       check('renewal on Feb 29 -> Feb 28 next year', [leap.subs[0].renewsOn, leap.tasks.length, leap.tasks[0].dueDate], ['2029-02-28', 1, '2029-02-21']);
       check('cancelled, monthly and still-to-find rows create nothing', [{ status: 'cancelled' }, { cycle: 'monthly' }, { toFind: true }].map(e => { const o = due(e); return [o.changed, o.tasks.length, o.subs[0].renewsOn]; }),
         [[false, 0, '2028-02-29'], [false, 0, '2028-02-29'], [false, 0, '2028-02-29']]);
+      // the warning stays until the old renewal date has passed
+      const warn = subs.processCompletion([{ ...row('x', 50, 'yearly', true, null), renewsOn: '2026-11-29', renewTaskId: 'rn' }], [], sched('rn', RN('x')), NOW, TODAY);
+      const st = { cap: 300, cardArrival: '2026-12-09' };
+      const kept5 = subs.computeTotals(warn.subs, st, TODAY).upcomingYearlyOnCard;
+      check('renewed row: advanced a year, yet still listed and flagged until the old date', [warn.subs[0].renewsOn, warn.subs[0].lastRenewsOn, kept5.length, kept5[0] && kept5[0].renewsOn, kept5[0] && kept5[0].flagged], ['2027-11-29', '2026-11-29', 1, '2026-11-29', true]);
+      check('listed on the old date itself', subs.computeTotals(warn.subs, st, '2026-11-29').upcomingYearlyOnCard.length, 1);
+      check('dropped once the old date has passed', subs.computeTotals(warn.subs, st, '2026-11-30').upcomingYearlyOnCard.length, 0);
+      const retry = subs.processCompletion(warn.subs, warn.tasks, sched('rn', RN('x')), NOW, TODAY);
+      check('retry advances only once', retry, null);
     }
     // monthly rows and toFind rows never get one
     seed([], []);

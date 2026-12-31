@@ -83,7 +83,7 @@ function processRenewal(subs, tasks, doneId, nowIso, today, completed) {
   const old = subs[idx];
   if (old.renewTaskId === doneId) {
     const { renewTaskId: _done, ...rest } = old;
-    const r = syncRenew({ ...rest, renewsOn: nextYear(old.renewsOn), renewedFrom: doneId }, tasks, today, nowIso, true);
+    const r = syncRenew({ ...rest, renewsOn: nextYear(old.renewsOn), lastRenewsOn: old.renewsOn, renewedFrom: doneId }, tasks, today, nowIso, true);
     return { subs: subs.map((s, i) => (i === idx ? r.row : s)), tasks: r.tasks, changed: true, autopayTask: null };
   }
   const id = old.renewTaskId;
@@ -251,12 +251,14 @@ function computeTotals(subs, settings = getSettings(), today = todoEngine.todayS
   const onCardMonthly = r2(computeTotal(subs).items.reduce((a, s) => a + Number(s.price), 0));
   // On-card yearly renewals in the next 30 days; flagged when bigger than the buffer or when they push the card past the cap.
   const horizon = todoEngine.addDays(today, 30);
+  // A ticked-off renewal moves renewsOn a year on, but the charge is still coming on lastRenewsOn until that day passes.
+  const dueDay = s => (validDay(s.lastRenewsOn) && s.lastRenewsOn >= today ? s.lastRenewsOn : s.renewsOn);
   const upcomingYearlyOnCard = subs
-    .filter(s => s.status !== 'cancelled' && !s.toFind && s.onCard && s.cycle === 'yearly' && hasPrice(s) && validDay(s.renewsOn) && s.renewsOn >= today && s.renewsOn <= horizon)
+    .filter(s => s.status !== 'cancelled' && !s.toFind && s.onCard && s.cycle === 'yearly' && hasPrice(s) && validDay(s.renewsOn) && dueDay(s) >= today && dueDay(s) <= horizon)
     .map(s => {
       const price = Number(s.price);
       const reason = price > BUFFER ? 'buffer' : (onCardMonthly + price > settings.cap ? 'cap' : null);
-      return { id: s.id, name: s.name, price, renewsOn: s.renewsOn, flagged: !!reason, reason };
+      return { id: s.id, name: s.name, price, renewsOn: dueDay(s), flagged: !!reason, reason };
     })
     .sort((a, b) => (a.renewsOn < b.renewsOn ? -1 : a.renewsOn > b.renewsOn ? 1 : 0));
   const off = subs.filter(s => s.status !== 'cancelled' && !s.toFind && !s.onCard && hasPrice(s));
