@@ -541,6 +541,16 @@ class HomeView extends HTMLElement {
     const label = el('label', '', 'Your answer'); label.htmlFor = id; label.className = 'h-note';
     const text = el('textarea'); text.id = id; text.maxLength = 2000; text.rows = 3; text.placeholder = 'Type your answer, or “see me” to talk it over';
     text.value = this.decDrafts.get(t.id) || ''; text.oninput = () => this.decDrafts.set(t.id, text.value);
+    // The ticket's own choices: a tap fills the answer box; Submit still sends it.
+    let picks = null;
+    if (Array.isArray(t.choices) && t.choices.length) {
+      picks = el('div', 'h-actions');
+      for (const c of t.choices) {
+        const b = el('button', '', String(c)); b.type = 'button';
+        b.onclick = () => { text.value = String(c); this.decDrafts.set(t.id, text.value); text.focus(); };
+        picks.append(b);
+      }
+    }
     const err = el('p', 'h-note', ''); err.setAttribute('role', 'alert'); err.hidden = true;
     const acts = el('div', 'h-actions'), go = el('button', 'go', 'Submit'); go.type = 'button';
     go.onclick = async () => {
@@ -563,7 +573,7 @@ class HomeView extends HTMLElement {
     };
     const talk = el('button', '', 'Talk it over'); talk.type = 'button'; talk.onclick = () => this.openTalk(t);
     acts.append(go, talk);
-    box.append(title, q, ...(more ? [more] : []), label, text, err, acts); li.append(box);
+    box.append(title, q, ...(more ? [more] : []), ...(picks ? [picks] : []), label, text, err, acts); li.append(box);
     return li;
   }
 
