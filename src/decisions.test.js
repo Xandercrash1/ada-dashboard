@@ -12,12 +12,13 @@ const D = require('./decisions');
 const servers = new Set();
 test.after(() => { for (const s of servers) { s.closeAllConnections(); if (s.listening) s.close(); } });
 
-async function harness() {
+async function harness(opts = {}) {
   const tickets = T.open(fs.mkdtempSync(path.join(os.tmpdir(), 'dec-')));
   let now = Date.parse('2026-12-23T05:00:00Z');
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => { const r = req.get('x-role'); req.user = { username: r === 'admin' ? 'alex' : 'amy', role: r || '303' }; next(); });
-  D.create({ tickets, isAdminReq: (req) => req.user.role === 'admin', clock: () => new Date(now) }).mount(app);
+  const dec = D.create({ tickets, isAdminReq: (req) => req.user.role === 'admin', clock: () => new Date(now), log: () => {}, ...opts });
+  dec.mount(app);
   const server = await new Promise((ok) => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
   servers.add(server);
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -27,7 +28,7 @@ async function harness() {
   };
   const add = (f) => tickets.mutate((items) => { const t = { status: 'new', createdAt: new Date(now).toISOString(), ...f }; items.push(t); return t; });
   const get = (id) => tickets.read().find((t) => t.id === id);
-  return { tickets, call, add, get, tick: (ms) => { now += ms; } };
+  return { tickets, call, add, get, dec, tick: (ms) => { now += ms; } };
 }
 
 test('a question over 280 characters also comes whole as fullQuestion (capped at 1500); a short one has no such field', async () => {
@@ -205,4 +206,98 @@ test('answering runs the ticket-task sync after the change, outside the ticket l
   const r = await fetch(`http://127.0.0.1:${server.address().port}/api/decisions/fb-s/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: 'build it' }) });
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual(seen, [false], 'sync ran once, after needsAlex was cleared');
+});
+
+// --- Clear questions on every card (Alex, 2026-12-31) ---
+const DQ = require('./decision-question');
+
+test('the ticket\'s own question field wins over notes and body, and its choices come on the item', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-q', type: 'feature', title: 'Q', needsAlex: true, body: 'Body line', question: 'Ship the new menu tonight?', choices: ['Yes', 'Wait'],
+    notes: '[pm] 2026-12-30 10:00: Alex, red or blue?' });
+  h.add({ id: 'fb-n', type: 'feature', title: 'N', needsAlex: true, notes: '[pm] 2026-12-30 10:00: Alex, red or blue?' });
+  const items = Object.fromEntries((await h.call('GET', '/api/decisions')).json.items.map((i) => [i.id, i]));
+  assert.strictEqual(items['fb-q'].question, 'Ship the new menu tonight?');
+  assert.deepStrictEqual(items['fb-q'].choices, ['Yes', 'Wait']);
+  assert.strictEqual('choices' in items['fb-n'], false);
+});
+
+test('an item with nothing to ask from gets one generated question, saved on the ticket; tried once an hour', async () => {
+  const calls = [];
+  const generate = async (t) => { calls.push(t); return 'Should the old page stay up until Friday? Yes keeps it, no removes it tonight?'; };
+  const h = await harness({ generate });
+  h.add({ id: 'fb-a', type: 'bug', title: 'Old page', needsAlex: true, body: 'The old page is still up', notes: '[pm] 2026-12-30 10:00: re-queued (Alex OK).' });
+  h.add({ id: 'fb-b', type: 'bug', title: 'Asked', needsAlex: true, notes: '[pm] 2026-12-30 10:00: Alex, keep it?' });
+  const first = (await h.call('GET', '/api/decisions')).json.items.find((i) => i.id === 'fb-a');
+  assert.match(first.question, /^Nothing was asked/, 'the response is not held up: the old fallback this time');
+  await h.dec.settled();
+  assert.strictEqual(calls.length, 1, 'only the item without a real question');
+  assert.strictEqual(calls[0].title, 'Old page');
+  const t = h.get('fb-a');
+  assert.strictEqual(t.questionBy, 'auto');
+  assert.ok(t.question.endsWith('?'));
+  const again = (await h.call('GET', '/api/decisions')).json.items.find((i) => i.id === 'fb-a');
+  assert.strictEqual(again.question, t.question);
+  assert.strictEqual(again.questionBy, 'auto');
+  await h.dec.settled();
+  assert.strictEqual(calls.length, 1, 'a saved question is not regenerated');
+  // a later real question in the notes wins over the written one
+  h.tickets.mutate((items) => { const x = items.find((i) => i.id === 'fb-a'); x.notes += '\n[pm] 2026-12-30 11:00: Alex, Friday or Monday?'; });
+  assert.strictEqual((await h.call('GET', '/api/decisions')).json.items.find((i) => i.id === 'fb-a').question, 'Alex, Friday or Monday?');
+});
+
+test('a failed or unusable generation keeps the fallback and is retried only after an hour; at most 3 at once', async () => {
+  let n = 0, release;
+  const gate = new Promise((ok) => { release = ok; });
+  const h = await harness({ generate: async () => { n++; await gate; throw new Error('down'); } });
+  for (const id of ['fb-1', 'fb-2', 'fb-3', 'fb-4']) h.add({ id, type: 'bug', title: id, needsAlex: true, body: 'Body of ' + id });
+  await h.call('GET', '/api/decisions');
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(n, 3, 'three at once');
+  release(); await h.dec.settled();
+  assert.strictEqual(h.get('fb-1').question, undefined);
+  assert.strictEqual((await h.call('GET', '/api/decisions')).json.items[0].question, 'Body of fb-1');
+  await h.dec.settled();
+  assert.strictEqual(n, 4, 'only the one not tried yet');
+  h.tick(61 * 60 * 1000);
+  await h.call('GET', '/api/decisions'); await h.dec.settled();
+  assert.strictEqual(n, 7, 'retried after an hour (3 at once again)');
+  const bad = await harness({ generate: async () => 'not a question' });
+  bad.add({ id: 'fb-x', type: 'bug', title: 'x', needsAlex: true, body: 'Body x' });
+  await bad.call('GET', '/api/decisions'); await bad.dec.settled();
+  assert.strictEqual(bad.get('fb-x').question, undefined, 'no "?" -> nothing saved');
+});
+
+test('no generator (staging, tests, any checkout but live) writes no question', async () => {
+  assert.strictEqual(DQ.generatorFor({ live: false }), null);
+  assert.strictEqual(DQ.generatorFor(), null, 'this checkout is not ~/dashboard/src');
+  assert.strictEqual(DQ.generatorFor({ live: true }), DQ.generate);
+  const h = await harness();
+  h.add({ id: 'fb-a', type: 'bug', title: 'A', needsAlex: true, body: 'Body' });
+  await h.call('GET', '/api/decisions'); await h.dec.settled();
+  assert.strictEqual(h.get('fb-a').question, undefined);
+});
+
+test('the generator prompt and reply check', () => {
+  const p = DQ.promptFor({ title: 'T', body: 'b'.repeat(3000), notes: Array.from({ length: 10 }, (_, i) => 'note ' + i).join('\n') });
+  assert.ok(p.includes('b'.repeat(1500)) && !p.includes('b'.repeat(1501)));
+  assert.ok(p.includes('note 9') && p.includes('note 4') && !p.includes('note 3'));
+  assert.strictEqual(DQ.cleanQuestion('Question: "Keep the old page up?"\nextra'), 'Keep the old page up?');
+  assert.strictEqual(DQ.cleanQuestion('A statement.'), null);
+  assert.strictEqual(DQ.cleanQuestion('x'.repeat(250) + '?'), null);
+});
+
+test('answering clears question, choices and questionBy, keeps the shown question in the notes, and the edit minute works', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-q', type: 'feature', title: 'Q', needsAlex: true, question: 'Ship it tonight?', choices: ['Yes', 'No'], questionBy: 'auto', questionAt: '2026-12-30T10:00:00Z' });
+  assert.strictEqual((await h.call('POST', '/api/decisions/fb-q/answer', { answer: 'Yes' })).status, 200);
+  const t = h.get('fb-q');
+  for (const k of ['question', 'choices', 'questionBy', 'questionAt']) assert.strictEqual(k in t, false, k);
+  assert.match(t.notes, /\[card\] [^\n]*: Question shown \(written for the card\): Ship it tonight\?\n\[alex\] [^\n]*: Yes$/);
+  h.tick(10 * 1000);
+  assert.strictEqual((await h.call('PATCH', '/api/decisions/fb-q/answer', { answer: 'No' })).status, 200);
+  assert.match(h.get('fb-q').notes, /Ship it tonight\?\n\[alex\] [^\n]*\(edited\): No$/);
+  // re-flagged later with a new note question: the old question does not come back
+  h.tickets.mutate((items) => { const x = items.find((i) => i.id === 'fb-q'); x.needsAlex = true; x.stage = 'x'; x.notes += '\n[pm] 2026-12-31 09:00: Alex, which colour?'; });
+  assert.strictEqual((await h.call('GET', '/api/decisions')).json.items[0].question, 'Alex, which colour?');
 });
