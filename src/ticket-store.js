@@ -166,7 +166,7 @@ function build(dataDir) {
     if (patch.notes !== undefined) item.notes = typeof patch.notes === 'string' ? clipTail(patch.notes, MAX_NOTES) : patch.notes;
     if (patch.question !== undefined || patch.choices !== undefined) {
       const q = questionFields(patch.question !== undefined ? patch.question : item.question, patch.choices !== undefined ? patch.choices : item.choices);
-      delete item.question; delete item.choices; Object.assign(item, q);
+      delete item.question; delete item.choices; delete item.questionBy; delete item.questionAt; Object.assign(item, q);   // set by hand: no longer a written-for-the-card question
     }
     if (patch.needsAlex !== undefined) {
       if (patch.needsAlex && !item.needsAlex) delete item.taskId;   // flagged again: a fresh task, not the old finished one
@@ -245,7 +245,12 @@ function build(dataDir) {
       const said = c && t ? `${c}: ${t}` : c || t;
       const fromStage = item.stage || null;
       const to = route(item, said, fromStage, stamp(now));
+      // The question goes into the notes first (as on the Home card), then the question fields are cleared so a later
+      // new ask doesn't show this one. The choice was checked above, against the choices still on the ticket.
+      const fq = typeof item.question === 'string' ? item.question.trim() : '';
+      if (fq) note(item, `[card] ${stamp(now)}: Question shown${item.questionBy === 'auto' ? ' (written for the card)' : ''}: ${fq}`);
       note(item, `[alex] ${stamp(now)}: Alex answered: ${said}`);
+      delete item.question; delete item.choices; delete item.questionBy; delete item.questionAt;
       applyUpdate(item, { needsAlex: false }, nowIso);
       if (to.stage) item.stage = to.stage; else delete item.stage;
       item.answer = { text: t, choice: c, at: nowIso };

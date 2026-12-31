@@ -6,7 +6,8 @@
  *   generate({ title, body, notes }) -> Promise<string>   one question (≤ 200 characters, ends with "?"), or rejects
  *   promptFor(ticket), cleanQuestion(text)
  *
- * One `claude -p` turn on Haiku with NO tools, MCP, settings or saved session, 60 s timeout. The ticket text is data,
+ * One `claude -p` turn on Haiku with NO tools, MCP, settings, skills or saved session (--safe-mode, one turn, $0.05 cap),
+ * 60 s timeout. The ticket text is data,
  * not instructions. decisions.js decides when to call it (rate limits) and saves the result on the ticket.
  */
 'use strict';
@@ -46,7 +47,8 @@ function cleanQuestion(text) {
 
 function generate(t) {
   const args = ['-p', promptFor(t), '--model', MODEL, '--output-format', 'json', '--tools', '',
-    '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--system-prompt', SYSTEM];
+    '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--system-prompt', SYSTEM,
+    '--safe-mode', '--max-turns', '1', '--max-budget-usd', '0.05'];   // as the Talk-it-over runner: no CLAUDE.md or skills, cost capped
   return new Promise((resolve, reject) => {
     const child = execFile('claude', args, { cwd: os.tmpdir(), timeout: TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
       if (err) return reject(err);

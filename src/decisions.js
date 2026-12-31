@@ -51,16 +51,17 @@ function itemOf(t) {
 }
 const clean = (a) => String(a == null ? '' : a).trim().replace(/\s*[\r\n]+\s*/g, ' / ');
 
-const GEN_EVERY_MS = 60 * 60 * 1000, GEN_AT_ONCE = 3, GEN_MAX = 200;
+const GEN_EVERY_MS = 60 * 60 * 1000, GEN_AT_ONCE = 3, GEN_MAX = 200, GEN_GIVE_UP = 3;
 // generate({ title, body, notes }) -> Promise<question>: decision-question.js's generatorFor() passes it on the live
 // checkout only; null (tests, staging) means no questions are written. At most one try per ticket an hour (kept in
-// memory) and three at once; it runs after the response, and a failure leaves today's fallback.
+// memory) and three at once; it runs after the response, and a failure leaves today's fallback. After three failed tries
+// a ticket is left alone (until the server restarts).
 function create({ tickets, isAdminReq, clock = () => new Date(), sync = () => {}, generate = null, log = (m) => console.error(m) }) {
-  const tried = new Map();
+  const tried = new Map(), failed = new Map();
   let running = 0;
   const pending = new Set();
   function maybeGenerate(tk) {
-    if (!generate || running >= GEN_AT_ONCE) return;
+    if (!generate || running >= GEN_AT_ONCE || (failed.get(tk.id) || 0) >= GEN_GIVE_UP) return;
     const now = clock().getTime(), last = tried.get(tk.id);
     if (last !== undefined && now - last < GEN_EVERY_MS) return;
     tried.set(tk.id, now);
@@ -77,7 +78,7 @@ function create({ tickets, isAdminReq, clock = () => new Date(), sync = () => {}
           return null;
         });
       })
-      .catch((e) => log(`[decisions] no question written for ${tk.id}: ${e && e.message}`))
+      .catch((e) => { failed.set(tk.id, (failed.get(tk.id) || 0) + 1); log(`[decisions] no question written for ${tk.id}: ${e && e.message}`); })
       .finally(() => { running--; pending.delete(job); });
     pending.add(job);
   }

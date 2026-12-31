@@ -538,6 +538,7 @@ class HomeView extends HTMLElement {
       let open = false;
       more.onclick = () => { open = !open; q.textContent = open ? t.fullQuestion : (t.question || ''); more.textContent = open ? 'Show less' : 'Show all'; };
     }
+    const by = t.questionBy === 'auto' ? el('p', 'h-note', '(question written by Ada)') : null;
     const label = el('label', '', 'Your answer'); label.htmlFor = id; label.className = 'h-note';
     const text = el('textarea'); text.id = id; text.maxLength = 2000; text.rows = 3; text.placeholder = 'Type your answer, or “see me” to talk it over';
     text.value = this.decDrafts.get(t.id) || ''; text.oninput = () => this.decDrafts.set(t.id, text.value);
@@ -573,7 +574,7 @@ class HomeView extends HTMLElement {
     };
     const talk = el('button', '', 'Talk it over'); talk.type = 'button'; talk.onclick = () => this.openTalk(t);
     acts.append(go, talk);
-    box.append(title, q, ...(more ? [more] : []), ...(picks ? [picks] : []), label, text, err, acts); li.append(box);
+    box.append(title, q, ...(by ? [by] : []), ...(more ? [more] : []), ...(picks ? [picks] : []), label, text, err, acts); li.append(box);
     return li;
   }
 

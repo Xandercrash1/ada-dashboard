@@ -301,3 +301,30 @@ test('answering clears question, choices and questionBy, keeps the shown questio
   h.tickets.mutate((items) => { const x = items.find((i) => i.id === 'fb-q'); x.needsAlex = true; x.stage = 'x'; x.notes += '\n[pm] 2026-12-31 09:00: Alex, which colour?'; });
   assert.strictEqual((await h.call('GET', '/api/decisions')).json.items[0].question, 'Alex, which colour?');
 });
+
+test('a bare "yes" to a field or written question on an approved ticket goes to pm (also after the one-minute edit); with no question it still goes back to the builder', async () => {
+  const h = await harness();
+  h.add({ id: 'fb-f', type: 'feature', title: 'F', needsAlex: true, stage: 'approved', question: 'Keep the old page?' });
+  h.add({ id: 'fb-w', type: 'feature', title: 'W', needsAlex: true, stage: 'failed', question: 'Try again tonight?', questionBy: 'auto' });
+  h.add({ id: 'fb-p', type: 'feature', title: 'P', needsAlex: true, stage: 'approved', notes: '[pm] 2026-12-30 10:00: re-queued (Alex OK).' });
+  for (const id of ['fb-f', 'fb-w', 'fb-p']) assert.strictEqual((await h.call('POST', `/api/decisions/${id}/answer`, { answer: 'yes' })).status, 200);
+  assert.strictEqual(h.get('fb-f').stage, 'pm');
+  assert.strictEqual(h.get('fb-w').stage, 'pm');
+  assert.strictEqual(h.get('fb-p').stage, 'approved');
+  h.tick(5000);
+  assert.strictEqual((await h.call('PATCH', '/api/decisions/fb-f/answer', { answer: 'ok' })).status, 200);
+  assert.strictEqual(h.get('fb-f').stage, 'pm', 'the edit routes from the [card] line');
+});
+
+test('generation gives up on a ticket after 3 failed tries', async () => {
+  let n = 0;
+  const h = await harness({ generate: async () => { n++; throw new Error('down'); } });
+  h.add({ id: 'fb-a', type: 'bug', title: 'A', needsAlex: true, body: 'Body' });
+  for (let i = 0; i < 5; i++) { await h.call('GET', '/api/decisions'); await h.dec.settled(); h.tick(61 * 60 * 1000); }
+  assert.strictEqual(n, 3);
+});
+
+test('the generator call is hardened like Talk it over', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'decision-question.js'), 'utf8');
+  for (const f of ["'--safe-mode'", "'--max-turns', '1'", "'--max-budget-usd'", "'--tools', ''", "'--setting-sources', ''"]) assert.ok(src.includes(f), f);
+});

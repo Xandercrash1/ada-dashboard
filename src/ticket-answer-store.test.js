@@ -65,3 +65,28 @@ test('routing matches the decision card: "no, change X first" is not buildable, 
   const see = s.create({ type: 'improvement', title: 'See', stage: 'approved', needsAlex: true }).item;
   assert.strictEqual(s.answer(see.id, { text: 'see me' }).item.stage, 'pm');
 });
+
+// fb-1798696538556 review fixes
+test('a bare "yes" to a question-field question on an approved ticket goes to pm, not back to the builder; the fields are cleared and the question is noted', () => {
+  const s = T.open(tmp());
+  const t = s.create({ type: 'feature', title: 'Q', needsAlex: true, question: 'Keep the old page?', choices: ['yes', 'no'] }).item;
+  s.mutate((items) => { items[0].stage = 'approved'; items[0].questionBy = 'auto'; items[0].questionAt = 'x'; });
+  assert.ok(!s.answer(t.id, { choice: 'yes' }).error);
+  const got = s.read()[0];
+  assert.strictEqual(got.stage, 'pm');
+  for (const k of ['question', 'choices', 'questionBy', 'questionAt']) assert.strictEqual(k in got, false, k);
+  assert.match(got.notes, /\[card\] [^\n]*: Question shown \(written for the card\): Keep the old page\?\n\[alex\] [^\n]*Alex answered: yes$/);
+  // without any question a bare yes on an approved ticket still goes back to the builder
+  const p = s.create({ type: 'feature', title: 'P', needsAlex: true }).item;
+  s.mutate((items) => { items.find((i) => i.id === p.id).stage = 'approved'; });
+  s.answer(p.id, { text: 'yes' });
+  assert.strictEqual(s.read().find((i) => i.id === p.id).stage, 'approved');
+});
+
+test('setting the question by hand clears questionBy and questionAt', () => {
+  const s = T.open(tmp());
+  const t = s.create({ type: 'idea', title: 'A', question: 'Old?' }).item;
+  s.mutate((items) => { items[0].questionBy = 'auto'; items[0].questionAt = 'x'; });
+  const u = s.update(t.id, { question: 'New?' }).item;
+  assert.strictEqual(u.question, 'New?'); assert.strictEqual('questionBy' in u, false); assert.strictEqual('questionAt' in u, false);
+});
