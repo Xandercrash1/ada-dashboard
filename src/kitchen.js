@@ -41,7 +41,7 @@ const text = (v, max, what, required = true) => {
 };
 const line = (v, max, what, required = true) => text(String(v == null ? '' : v).replace(/\s+/g, ' '), max, what, required);
 const qtyOf = (v, what = 'Amount') => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 100000) throw badRequest(`${what} must be a number.`); return R.round2(n); };
-const emptyData = () => ({ items: [], restock: [], recipes: [], plan: [], chats: {}, pending: {}, log: [], eaters: {} });
+const emptyData = () => ({ items: [], restock: [], recipes: [], plan: [], chats: {}, pending: {}, log: [], eaters: {}, mealPer: {} });
 // Calories and macros per serving, typed once per recipe (Kitchen to Nutrition, phase 1). Calories are required, the rest default to 0.
 const PER_KEYS = ['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium'];
 function cleanPerServing(raw, required) {
@@ -530,7 +530,7 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       const t = today();
       res.json({ available: !!household, people, defaults: (d.eaters || {})[req.kWho] || {}, meal: p ? p.meal : mealNow(), date: p && p.date <= t && p.date >= R.addDays(t, -7) ? p.date : t, today: t,
         logged: p && p.loggedAs && Array.isArray(p.loggedAs.by) ? p.loggedAs.by.filter((u) => people.some((x) => x.username === u)) : [],
-        dish: r ? r.name : p ? p.title : null, per: r ? r.per || null : null, servings: r ? r.servings : null });
+        dish: r ? r.name : p ? p.title : null, per: r ? r.per || null : p && p.title ? ((d.mealPer || {})[R.keyOf(p.title)] || null) : null, servings: r ? r.servings : null });
     }));
     router.put('/eaters/defaults', guard((req, res, user) => {
       const b = body(req); if (!MEALS.includes(b.meal)) throw badRequest('Pick a meal.');
@@ -567,6 +567,13 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
         ? { username: x.username, name: nameOf(x.username), ok: false, already: true }
         : { username: x.username, name: nameOf(x.username), ok: okSet.has(x.username) }));
       if (typed && r) r.per = typed;
+      if (typed && !r) {
+        // A title-only meal has no recipe to hold its numbers, so remember them by title (newest last, capped).
+        const mp = d.mealPer && typeof d.mealPer === 'object' ? d.mealPer : {}, mk = R.keyOf(dish);
+        delete mp[mk]; mp[mk] = typed;
+        for (const old of Object.keys(mp).slice(0, Math.max(0, Object.keys(mp).length - 100))) delete mp[old];
+        d.mealPer = mp;
+      }
       if (b.saveDefault === true) { d.eaters = d.eaters || {}; d.eaters[req.kWho] = { ...(d.eaters[req.kWho] || {}), [meal]: asked.map((x) => x.username) }; }
       if (okSet.size) note(d, req.kWho, `Logged ${dish} (${meal}) to ${okSet.size} food log${okSet.size > 1 ? 's' : ''}`);
       save(user, d);
