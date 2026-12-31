@@ -1191,8 +1191,9 @@ function authorizeRole(req, res, next) {
   // TODO tasks — the handlers filter every list to the user's own tags (fb-1790204578669)
   if (['/api/todo', '/api/todo/projects', '/api/todo/completed', '/api/todo/people'].includes(p) && m === 'GET') return next();
   if (p === '/api/todo/tasks' && (m === 'GET' || m === 'POST')) return next();
-  if ((mm = /^\/api\/todo\/tasks\/([^/]+)(\/complete|\/move)?$/.exec(p))) {
-    if (!taskVisibleTo(req, todoStore.readTasks().find(t => t.id === mm[1]))) return deny();
+  if ((mm = /^\/api\/todo\/tasks\/([^/]+)(\/complete|\/move|\/reopen)?$/.exec(p))) {
+    // Reopen (undo a tick): a checked-off one-time task is only in history, whose entry keeps its owner and sharing. The route checks the exact entry again.
+    if (!taskVisibleTo(req, todoStore.readTasks().find(t => t.id === mm[1]) || (mm[2] === '/reopen' ? todoStore.readCompleted().find(c => c.taskId === mm[1]) : undefined))) return deny();
     if (mm[2] ? m === 'POST' : (m === 'PATCH' || m === 'DELETE')) return next();
   }
   if (/^\/api\/user-projects(\/|$)/.test(p)) return next();   // src/user-projects.js checks owner and sharing on every route
@@ -4627,6 +4628,7 @@ app.delete('/api/todo/tasks/:id', (req, res) => {
 // Task automation (docs/TASK-AUTOMATION.md): the one completion path, its queue worker and dead-letter tickets.
 const automation = require('./task-automation').create({
   store: todoStore, engine: todoEngine, sharing,
+  reopenHooks: require('./ticket-tasks').reopenHooks(tickets),   // Undo of a ticket task's tick reopens its ticket first
   onDeadLetter: (job, why) => {
     const r = tickets.create({ type: 'bug', title: `Task automation stuck: ${job.rule} (${(job.task && job.task.id) || job.key})`, dedupeKey: `automation-dead:${job.key}`,
       body: `The automation job ${job.key} gave up after ${job.attempts} tries: ${why}\nIt is in data/automation-dead.json; nothing was undone.${job.rule === 'loop-deploy' ? '' : `\nOnce the cause is fixed, run it again: node src/todo-cli.js automation retry ${job.id}`}` });
@@ -4746,10 +4748,13 @@ app.post('/api/todo/overdue-review/handled', (req, res) => {
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Undo a tick (fb-1797884397511): POST /api/todo/tasks/:id/reopen, and canUndo on the completed list (src/task-reopen.js).
+const taskReopen = require('./task-reopen').create({ store: todoStore, automation, canSee: (user, t) => sharing.canSee(user, t), view: taskView, sync: syncTicketTasks });
+taskReopen.mount(app);
+
 app.get('/api/todo/completed', (req, res) => {
   try {
-    const items = todoStore.readCompleted().filter(t => taskVisibleTo(req, t)).sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt));
-    res.json(items);
+    res.json(taskReopen.listCompleted(req));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

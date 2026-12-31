@@ -95,7 +95,7 @@ test('someone who cannot see or edit the task is refused; the owner and someone 
 test('server.js lets POST /move through the task gate and the route is registered', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, 'server.js'), 'utf8');
   assert.match(src, /require\('\.\/task-move'\)\.create\(/);
-  assert.match(src, /tasks\\\/\(\[\^\/\]\+\)\(\\\/complete\|\\\/move\)\?\$/);
+  assert.match(src, /tasks\\\/\(\[\^\/\]\+\)\(\\\/complete\|\\\/move\|\\\/reopen\)\?\$/);
 });
 
 test('client: Tomorrow, Next weekday and Next week', () => {
