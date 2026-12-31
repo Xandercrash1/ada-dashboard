@@ -43,11 +43,23 @@ _Alex, 2026-11-24: one documented system for automatic tasks, used by every proj
 - **Self-closing:** `POST /api/feedback/resolve {dedupeKey, note}` (admin) closes the open ticket with that key. The health check files one ticket per check (`health:<check>`) and resolves it when the check passes again. The bug crawler keys by title (`crawler:<slug>`), and dead-letter tickets by job key.
 - **Tickets that need Alex** (`needsAlex: true`, set by the API, the agent tool or the person button on the ticket card) get exactly one task: `autoKind: ticket`, `autoKey` = ticket id, project AI Server. Checking that task off closes the ticket (the `ticket-task` rule). Closing, deleting or unflagging the ticket closes the task. `src/ticket-tasks.js` `sync()` reconciles both directions every minute and after each ticket change, so a lost run is repaired. A deleted task unflags its ticket instead of coming back.
 
+## Undo / Reopen (fb-1797884397511)
+- **What Alex sees:** a 10-second **Undo** toast after a tick on the homepage, the Tasks page and the to-do widget (`public/components/TaskUndo.js`), and a **Recently completed (last 3 days)** list under the Tasks page with **Reopen** (asks first). Both call `POST /api/todo/tasks/:id/reopen` (`src/task-reopen.js`; body `{entryId}` for a history entry), which has the same visibility check as `/complete`.
+- **What is saved at the tick:** a one-time task's completed entry carries `undo: { snapshot, keys, acted }` (the task exactly as it was, the job keys of that tick, and the rules that really changed something). A repeating tick gets a record in `automation-undo.json` (last 200) with the previous and new `lastCompleted` / `nextDue` / `updatedAt`. Snapshots are dropped from history after 4 days; `undo` is never sent to a page.
+- **Reopen (`reopenLocked`)** puts the one-time task back exactly as it was and removes its completed entry, or puts a repeating task's dates back (refused if its dates changed since the tick; an edit made after the tick is kept). The task is written before the entry is removed, so a crash can't lose it.
+- **Refused:** after 3 days; for a completion made by automation (`source: automation:…`: whatever closed it would close it again); for `deploy` and `page-cleanup` tasks (a Deploy tick started a deploy); when the task, or a newer task with the same `autoKind`+`autoKey`, is already on the list; for entries from before Undo existed. The completed list shows the reason (`undoBlocked`) instead of a Reopen button.
+- **Side effects:** a rule counts as having acted only if it returned a task list with different content, or called `ctx.markActed(detail)` because it changed something outside the task list. Rules that acted are reversed where safe, otherwise listed in `notReversed` with the rule's `undoNote` in `notes`:
+  - `then`: the follow-up this tick created is deleted if untouched (`updatedAt === createdAt`); an edited one stays.
+  - `ticket-task`: the server's `reopenHooks` (`ticket-tasks.js`) put the ticket back to its old status, `processedAt` and `processedBy`, keeping its `taskId`, so `sync()` doesn't tick the task again. A ticket task whose ticket was closed or answered some other way, or changed since the tick, is not reopened.
+  - Everything else (money, subscriptions, device reach, waits-for, page cleanup, renewals) stays done and is reported.
+- **Re-ticking after an Undo:** done keys of rules that did nothing or were reversed are cleared, so they run again; a rule that acted and stays done keeps its key and never runs twice. A job of the undone tick still waiting to retry is cancelled.
+
 ## Adding a rule
 1. Write the handler in its project's module (pure where possible), safe to run twice.
-2. Register it in `src/automation-rules.js`.
-3. Add it to the list below.
-4. Add tests for the rule, and keep `src/task-automation.test.js` green.
+2. Register it in `src/automation-rules.js`, with an `undoNote` (what stays done if the tick is undone).
+3. If it changes anything outside the task list, call `ctx.markActed(detail)` when it really did, so Undo can report it.
+4. Add it to the list below.
+5. Add tests for the rule, and keep `src/task-automation.test.js` and `src/task-reopen.test.js` green.
 
 ## Current rules
 | Rule | Project, owner | What it does |
