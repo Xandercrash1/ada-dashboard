@@ -9,9 +9,9 @@ const MAX = 30;
 
 const ownerOf = (item) => (item && item.owner) || 'alex';
 
-// Task tags that are labels, not people ('blocked', 'until …'). Only usernames and role
+// Task tags that are labels, not people ('blocked', 'chore', 'until …'). Only usernames and role
 // targets count as sharing tags.
-const NON_PERSON_TAGS = ['blocked'];
+const NON_PERSON_TAGS = ['blocked', 'chore'];   // 'chore': the chore board's tag (src/chore-board.js), never a username
 const isShareTag = (x) => typeof x === 'string' && !NON_PERSON_TAGS.includes(x) && (ROLE_TARGETS.includes(x) || USER_RE.test(x));
 
 // The stored list, plus the older forms: `shared: true` (pages) and `share: true`
@@ -79,4 +79,4 @@ function change(user, item, raw, people) {
 
 function view(item) { return { owner: ownerOf(item), sharedWith: listOf(item) }; }
 
-module.exports = { isAdminUser, ownerNameOf, ROLE_TARGETS, ownerOf, listOf, canSee, canShare, clean, change, view };
+module.exports = { isShareTag, isAdminUser, ownerNameOf, ROLE_TARGETS, ownerOf, listOf, canSee, canShare, clean, change, view };

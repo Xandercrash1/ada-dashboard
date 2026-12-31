@@ -20,3 +20,14 @@ test('a username tag still shares the task', () => {
   const item = { owner: 'alex', tags: ['bob'] };
   assert.strictEqual(sharing.canSee({ username: 'bob', role: '303' }, item), true);
 });
+
+test("the chore board's 'chore' tag is never a username: it doesn't share the task and survives a share change", () => {
+  const item = { owner: 'alex', tags: ['chore'], sharedWith: ['pag'] };
+  assert.deepStrictEqual(sharing.view(item), { owner: 'alex', sharedWith: ['pag'] });
+  assert.strictEqual(sharing.canSee({ username: 'chore', role: '303' }, item), false);
+  assert.strictEqual(sharing.isShareTag('chore'), false);
+  const err = sharing.change({ username: 'alex', role: 'admin' }, item, [], ['pag']);
+  assert.strictEqual(err, null);
+  assert.deepStrictEqual(item.tags, ['chore']);
+  assert.deepStrictEqual(item.sharedWith, []);
+});
