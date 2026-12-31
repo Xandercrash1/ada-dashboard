@@ -7,6 +7,8 @@
  *   POST /api/feedback/:id/proposal {action: approve|decline|later}   the Home Proposals card
  *   GET  /api/loop/proposals                                           what the card shows
  *   POST /api/loop/ready {ticketId, summary}                           a tested change -> one "Deploy: X (tested)" task
+ *        (its `Patch: sha256 <12hex>` line is kept as ticket.readyPatch and task.patchSha; the tick records ticket.tickedPatch)
+ *   GET  /api/loop/ready/:id/patch                                     the full saved change, read-only (fb-1798147381325)
  *   GET  /api/loop/status                                              the last run's report + the paused switch
  *   POST /api/loop/pause {paused}                                      the kill switch
  *   POST /api/loop/build-now {ticketId}   GET /api/loop/build-now       Build now (fb-1798008842062): Alex only; starts
@@ -34,7 +36,18 @@ function rule(tickets, { start = startDeploy } = {}) {
     if (String(ctx.origin || '').startsWith('automation:')) return undefined;   // closed by the sync, not by Alex
     const tk = tickets.read().find((i) => i.id === task.autoKey);
     if (!tk || isClosed(tk) || tk.stage !== 'ready') return undefined;   // nothing waiting (safe to run twice)
-    tickets.update(tk.id, { stage: 'deploying', notes: noteOn(tk, `[loop] ${new Date().toISOString()}: Alex ticked "Deploy" (confirmed); deploying.`) });
+    // fb-1798147381325: record server-side which patch the ticked task showed, BEFORE the runner starts; deploy-ticket.py
+    // compares it with the saved change's meta.json and refuses a mismatch. null = an older task with no Patch line.
+    const shown = taskPatch(task);
+    const at = new Date().toISOString();
+    tickets.mutate((items) => {
+      const cur = items.find((i) => i.id === tk.id);
+      if (!cur) return undefined;
+      tickets.applyUpdate(cur, { stage: 'deploying', notes: noteOn(cur, `[loop] ${at}: Alex ticked "Deploy" (confirmed${shown ? `, patch ${shown}` : ', no patch hash on the task'}); deploying.`) }, at);
+      if (shown) cur.tickedPatch = shown; else delete cur.tickedPatch;
+      cur.tickedAt = at;
+      return undefined;
+    });
     if (ctx.markActed) ctx.markActed();   // for Undo (a Deploy tick is never undone; this keeps the record honest)
     let why;
     try { why = start(tk.id); } catch (e) { why = `the deploy runner could not be started (${e.message})`; }
@@ -46,6 +59,14 @@ function rule(tickets, { start = startDeploy } = {}) {
   };
 }
 const noteOn = (tk, line) => (tk.notes ? `${tk.notes}\n${line}` : line);
+// `Patch: sha256 <12 hex>` (the first line of every /api/loop/ready summary the deploy runner writes). The LAST match wins,
+// the same as deploy-ticket.py's notes lookup.
+const PATCH_LINE = /^Patch: sha256 ([0-9a-f]{12})[ \t]*$/gm;
+function patchOf(text) { let m, last = null; PATCH_LINE.lastIndex = 0; while ((m = PATCH_LINE.exec(String(text || '')))) last = m[1]; return last; }
+const isHex12 = (v) => typeof v === 'string' && /^[0-9a-f]{12}$/.test(v);
+const taskPatch = (task) => (isHex12(task.patchSha) ? task.patchSha : patchOf(task.notes));
+const READY_ID = /^fb-\d+$/;
+const PATCH_CAP = 2 * 1024 * 1024;
 
 // Returns null when the runner was started, or why it wasn't.
 function startDeploy(ticketId) {
@@ -211,12 +232,25 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
     const tk = tickets.read().find((t) => t.id === ticketId);
     if (!tk || isClosed(tk)) return res.status(404).json({ error: 'No open ticket with that id.' });
     try {
-      tickets.update(tk.id, { stage: 'ready', notes: noteOn(tk, `[loop] ${new Date().toISOString()}: built, tested on a copy and reviewed; waiting for Alex's deploy tick.`) });
+      // fb-1798147381325: the patch hash the summary shows is kept on the ticket server-side, and on the task as a field.
+      const sum = String(summary || '').slice(0, 3000);
+      const readyPatch = patchOf(sum);
+      const at = new Date().toISOString();
+      tickets.mutate((items) => {
+        const cur = items.find((i) => i.id === tk.id);
+        if (!cur) return undefined;
+        tickets.applyUpdate(cur, { stage: 'ready', notes: noteOn(cur, `[loop] ${at}: built, tested on a copy and reviewed${readyPatch ? ` (patch ${readyPatch})` : ''}; waiting for Alex's deploy tick.`) }, at);
+        if (readyPatch) cur.readyPatch = readyPatch; else delete cur.readyPatch;
+        cur.readyAt = at;
+        delete cur.tickedPatch; delete cur.tickedAt;   // a new Deploy task: an earlier tick no longer speaks for it
+        return undefined;
+      });
       let task;
       store.withLock(() => {
         const tasks = upsertAutoTask(store.readTasks(), KIND, tk.id, {
           type: 'scheduled', name: `Deploy: ${tk.title} (tested)`.slice(0, 200), project: 'AI Server', priority: 'Medium', dueDate: engine.todayString(),
-          notes: `Ticket ${tk.id}. Checking this off asks "Are you sure?", then deploys it: staging, tests, push, promote, live checks, automatic rollback.\n\n${String(summary || '').slice(0, 3000)}`,
+          notes: `Ticket ${tk.id}. [View full change](/api/loop/ready/${tk.id}/patch). Checking this off asks "Are you sure?", then deploys it: staging, tests, push, promote, live checks, automatic rollback.\n\n${sum}`,
+          patchSha: readyPatch,
           tags: [], owner: 'alex', sharedWith: [],
         }, { source: `automation:${RULE}`, now: new Date() });
         store.writeTasks(tasks);
@@ -224,6 +258,32 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
       });
       res.json({ ok: true, taskId: task && task.id });
     } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // The full saved change for a ready ticket (fb-1798147381325): read-only, admin only, the *.patch files in
+  // ~/ops/loop/ready/<id>/ concatenated in name order, as plain text, capped at 2 MB.
+  app.get('/api/loop/ready/:id/patch', (req, res) => {
+    if (adminOnly(req, res)) return;
+    const id = String(req.params.id || '');
+    if (!READY_ID.test(id)) return res.status(400).json({ error: 'Bad ticket id.' });
+    const dir = path.join(OPS, 'ready', id);
+    let files;
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.patch')).sort(); } catch (e) { return res.status(404).json({ error: 'No saved change for that ticket.' }); }
+    if (!files.length) return res.status(404).json({ error: 'No saved change for that ticket.' });
+    let total = 0; const parts = [];
+    for (const f of files) {
+      const p = path.join(dir, f);
+      let st; try { st = fs.lstatSync(p); } catch (e) { continue; }
+      if (!st.isFile()) continue;   // no symlinks or folders: only real files inside the ticket's own folder
+      total += st.size;
+      if (total > PATCH_CAP) return res.status(413).json({ error: `The saved change is over ${PATCH_CAP / 1048576} MB; read it on the VPS.` });
+      parts.push(fs.readFileSync(p, 'utf8'));
+    }
+    if (!parts.length) return res.status(404).json({ error: 'No saved change for that ticket.' });
+    let meta = null; try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch (e) { /* none */ }
+    const head = meta && typeof meta.sha256 === 'string' ? `Patch: sha256 ${meta.sha256.slice(0, 12)}\n\n` : '';
+    res.set('Content-Type', 'text/plain; charset=utf-8'); res.set('X-Content-Type-Options', 'nosniff'); res.set('Cache-Control', 'no-store');
+    res.send(head + parts.join(''));
   });
 
   app.get('/api/loop/status', (req, res) => {

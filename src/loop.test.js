@@ -62,7 +62,7 @@ function call(app, method, url, body, admin = true, extra = {}) {
       const data = body === undefined ? null : JSON.stringify(body);
       const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: url, method, headers: { 'content-type': 'application/json', ...(admin ? { 'x-admin': '1' } : {}), ...extra } }, (res) => {
         let s = ''; res.on('data', (c) => { s += c; });
-        res.on('end', () => { srv.close(); let json = null; try { json = JSON.parse(s); } catch (e) { /* not json */ } resolve({ status: res.statusCode, json }); });
+        res.on('end', () => { srv.close(); let json = null; try { json = JSON.parse(s); } catch (e) { /* not json */ } resolve({ status: res.statusCode, json, text: s, type: res.headers['content-type'] }); });
       });
       req.on('error', (e) => { srv.close(); reject(e); });
       req.end(data);
@@ -663,4 +663,90 @@ test('build-now: the status is written before the starter runs', async () => {
   const tk = mk(h, { stage: 'approved' });
   const r = await call(h.app, 'POST', '/api/loop/build-now', { ticketId: tk.id }, true, ALEX);
   assert.strictEqual(r.status, 200); assert.strictEqual(seen, 'starting');
+});
+
+// fb-1798147381325: the tick is tied to the exact patch, server-side.
+const HEX_A = 'a'.repeat(12), HEX_B = 'b'.repeat(12);
+test('POST /api/loop/ready keeps the summary\'s Patch hash on the ticket (readyPatch, readyAt) and on the task (patchSha), with a View link', async () => {
+  const h = harness();
+  const tk = mk(h, { stage: 'building' });
+  const r = await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: `Patch: sha256 ${HEX_A}\nWhat changed: X` });
+  assert.strictEqual(r.status, 200);
+  const t1 = h.tickets.read()[0];
+  assert.strictEqual(t1.readyPatch, HEX_A); assert.ok(t1.readyAt); assert.strictEqual(t1.stage, 'ready');
+  assert.match(t1.notes, new RegExp(`patch ${HEX_A}`));
+  const task = deployTasks(h)[0];
+  assert.strictEqual(task.patchSha, HEX_A);
+  assert.ok(task.notes.startsWith(`Ticket ${tk.id}. [View full change](/api/loop/ready/${tk.id}/patch).`), 'link near the top and the runner\'s "Ticket <id>" marker kept');
+  // a refresh with a new patch replaces both; an earlier tick record is cleared
+  h.tickets.mutate((items) => { items[0].tickedPatch = HEX_A; items[0].tickedAt = 'x'; });
+  await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: `Patch: sha256 ${HEX_B}\nv2` });
+  const t2 = h.tickets.read()[0];
+  assert.strictEqual(t2.readyPatch, HEX_B); assert.strictEqual(t2.tickedPatch, undefined); assert.strictEqual(t2.tickedAt, undefined);
+  assert.strictEqual(deployTasks(h)[0].patchSha, HEX_B);
+  // no Patch line (or a malformed one): nothing stored, no stale value left behind
+  await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: 'Patch: sha256 nothex\nold-style summary' });
+  assert.strictEqual(h.tickets.read()[0].readyPatch, undefined); assert.strictEqual(deployTasks(h)[0].patchSha, null);
+});
+
+test('rule: the tick records which patch the ticked task showed (tickedPatch) before the deploy starts', async () => {
+  const h = harness();
+  const tk = mk(h, { stage: 'building' });
+  await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: `Patch: sha256 ${HEX_A}\nx` });
+  const task = deployTasks(h)[0];
+  let seenAtStart;
+  const rule = h.loopMod.rule(h.tickets, { start: (id) => { seenAtStart = h.tickets.read().find((i) => i.id === id); return null; } });
+  rule(task, [], { origin: 'user' });
+  assert.strictEqual(seenAtStart.tickedPatch, HEX_A, 'recorded before start() runs');
+  assert.strictEqual(seenAtStart.stage, 'deploying'); assert.ok(seenAtStart.tickedAt);
+  assert.match(seenAtStart.notes, new RegExp(`confirmed, patch ${HEX_A}`));
+});
+
+test('rule: the hash comes from the TICKED task, not the ticket: an old task with an old hash records the old hash', async () => {
+  const h = harness();
+  const tk = mk(h, { stage: 'building' });
+  await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: `Patch: sha256 ${HEX_B}\nnew` });
+  const started = [];
+  const rule = h.loopMod.rule(h.tickets, { start: (id) => { started.push(id); return null; } });
+  // an older task (no structured field) whose notes still show patch A
+  rule({ autoKind: 'deploy', autoKey: tk.id, notes: `Ticket ${tk.id}.\n\nPatch: sha256 ${HEX_A}\nold` }, [], { origin: 'user' });
+  const t = h.tickets.read()[0];
+  assert.strictEqual(t.tickedPatch, HEX_A); assert.strictEqual(t.readyPatch, HEX_B);   // deploy-ticket.py refuses this pair
+  assert.deepStrictEqual(started, [tk.id]);
+});
+
+test('rule: a task with no hash records no tickedPatch (the runner falls back), and a failed start still goes back to ready', async () => {
+  const h = harness();
+  const tk = mk(h, { stage: 'ready' });
+  h.tickets.mutate((items) => { items[0].tickedPatch = HEX_A; });
+  const rule = h.loopMod.rule(h.tickets, { start: () => 'nope' });
+  rule({ autoKind: 'deploy', autoKey: tk.id, notes: 'no hash here', patchSha: 'XYZ' }, [], { origin: 'user' });
+  const t = h.tickets.read()[0];
+  assert.strictEqual(t.tickedPatch, undefined); assert.ok(t.tickedAt);
+  assert.strictEqual(t.stage, 'ready'); assert.strictEqual(t.needsAlex, true);
+});
+
+test('GET /api/loop/ready/:id/patch: admin only, path-safe, concatenates *.patch in order as plain text, 2 MB cap', async () => {
+  const h = harness();
+  const dir = path.join(h.ops, 'ready', 'fb-123'); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '0002-b.patch'), 'second\n');
+  fs.writeFileSync(path.join(dir, '0001-a.patch'), 'first <script>\n');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'not a patch\n');
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ sha256: 'c'.repeat(64) }));
+  const secret = path.join(h.home, 'secret.patch'); fs.writeFileSync(secret, 'SECRET\n');
+  fs.symlinkSync(secret, path.join(dir, '0003-link.patch'));
+  assert.strictEqual((await call(h.app, 'GET', '/api/loop/ready/fb-123/patch', undefined, false)).status, 403);
+  const r = await call(h.app, 'GET', '/api/loop/ready/fb-123/patch');
+  assert.strictEqual(r.status, 200); assert.match(r.type, /^text\/plain/);
+  assert.strictEqual(r.text, `Patch: sha256 ${'c'.repeat(12)}\n\nfirst <script>\nsecond\n`);
+  for (const bad of ['..', 'fb-12a', 'fb-1%2F..%2F..', '%2E%2E%2Fsecret', 'x']) {
+    const b = await call(h.app, 'GET', `/api/loop/ready/${bad}/patch`);
+    assert.ok([400, 404].includes(b.status), `${bad} -> ${b.status}`); assert.ok(!/SECRET/.test(b.text));
+  }
+  assert.strictEqual((await call(h.app, 'GET', '/api/loop/ready/fb-999/patch')).status, 404);
+  fs.mkdirSync(path.join(h.ops, 'ready', 'fb-777'));
+  assert.strictEqual((await call(h.app, 'GET', '/api/loop/ready/fb-777/patch')).status, 404, 'folder with no patch files');
+  const big = path.join(h.ops, 'ready', 'fb-888'); fs.mkdirSync(big);
+  fs.writeFileSync(path.join(big, '0001.patch'), 'x'.repeat(1024 * 1024 + 10)); fs.writeFileSync(path.join(big, '0002.patch'), 'y'.repeat(1024 * 1024));
+  assert.strictEqual((await call(h.app, 'GET', '/api/loop/ready/fb-888/patch')).status, 413);
 });
