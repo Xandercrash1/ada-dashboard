@@ -27,17 +27,20 @@
 
   function cards(t) {
     const pct = Math.max(0, Math.min(100, (t.onCardMonthly / t.cap) * 100));
-    const barCls = pct > 90 ? 'bg-rose-500' : pct > 70 ? 'bg-amber-500' : 'bg-emerald-500';
+    const barCls = t.overCap || pct > 90 ? 'bg-rose-500' : pct > 70 ? 'bg-amber-500' : 'bg-emerald-500';
     const warn = (t.upcomingYearlyOnCard || []).filter((u) => u.flagged).map((u) =>
-      `<div class="rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 px-3 py-2 text-sm">${esc(u.name)} ${money(u.price)} renews ${esc(dateLabel(u.renewsOn))}, ${u.reason === 'cap' ? 'which would push the card past its cap' : 'more than the $10 buffer'}. Raise autopay or pay it by hand.</div>`).join('');
-    return `${warn ? `<div class="space-y-2 mb-3">${warn}</div>` : ''}<div class="grid gap-3 sm:grid-cols-3">
+      `<div class="rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 px-3 py-2 text-sm">${esc(u.name)} ${money(u.price)} renews ${esc(dateLabel(u.renewsOn))}, ${u.reason === 'cap' ? 'which would push the card past its cap' : `more than the ${money(t.buffer)} buffer`}. Raise autopay or pay it by hand.</div>`).join('');
+    const over = t.overCap
+      ? `<div class="rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 px-3 py-2 text-sm" data-cap-warn="1">Over the cap: this month's card total is ${money(t.autopay)} (subscriptions + ${money(t.buffer)} buffer + ${money(t.minPayment)} minimum payment), ${money(t.overBy)} over the ${money(t.cap)} cap. Move a subscription off the card or raise the cap.</div>`
+      : '';
+    return `${over || warn ? `<div class="space-y-2 mb-3">${over}${warn}</div>` : ''}<div class="grid gap-3 sm:grid-cols-3">
       <div class="${card}"><div class="text-xs text-gray-500 dark:text-gray-400">On the card</div>
         <div class="text-2xl font-bold">${money(t.onCardMonthly)} <span class="text-base font-medium text-gray-500 dark:text-gray-400">/ $${esc(t.cap)}</span></div>
         <div class="mt-2 h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden"><div class="h-2 rounded-full ${barCls}" style="width:${pct.toFixed(1)}%"></div></div>
         <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">monthly subscriptions on the card</div></div>
       <div class="${card}"><div class="text-xs text-gray-500 dark:text-gray-400">Autopay should be</div>
         <div class="text-2xl font-bold">${money(t.autopay)}</div>
-        <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">${money(t.onCardMonthly)} on card + $10.00 buffer + $30.00 minimum payment</div></div>
+        <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">${money(t.onCardMonthly)} on card + ${money(t.buffer)} buffer + ${money(t.minPayment)} minimum payment</div></div>
       <div class="${card}"><div class="text-xs text-gray-500 dark:text-gray-400">Not moved yet</div>
         <div class="text-2xl font-bold">${money(t.notMovedMonthly)}<span class="text-base font-medium text-gray-500 dark:text-gray-400">/mo</span></div>
         <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">+ ${money(t.notMovedYearly)}/yr &middot; card arrives ${esc(dateLabel(t.cardArrival))}</div>

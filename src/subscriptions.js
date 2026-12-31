@@ -265,7 +265,12 @@ function computeTotals(subs, settings = getSettings(), today = todoEngine.todayS
   const notMovedMonthly = r2(off.filter(s => s.cycle === 'monthly').reduce((a, s) => a + Number(s.price), 0));
   const notMovedYearly = r2(off.filter(s => s.cycle === 'yearly').reduce((a, s) => a + Number(s.price), 0));
   const businessMonthly = computeBusinessMonthly(subs);
-  return { onCardMonthly, autopay: r2(onCardMonthly + BUFFER + MIN_PAYMENT), notMovedMonthly, notMovedYearly, cap: settings.cap, cardArrival: settings.cardArrival, upcomingYearlyOnCard, businessMonthly };
+  const autopay = r2(onCardMonthly + BUFFER + MIN_PAYMENT);
+  // Over the cap when the month's card total (subs + buffer + minimum payment) passes it; no usable cap means no warning.
+  const capSet = typeof settings.cap === 'number' && Number.isFinite(settings.cap) && settings.cap > 0;
+  const overCap = capSet && autopay > settings.cap;
+  const overBy = overCap ? r2(autopay - settings.cap) : 0;
+  return { onCardMonthly, autopay, notMovedMonthly, notMovedYearly, cap: settings.cap, cardArrival: settings.cardArrival, upcomingYearlyOnCard, businessMonthly, overCap, overBy, buffer: BUFFER, minPayment: MIN_PAYMENT };
 }
 
 /** renewsOn: '' / null / undefined -> null; a real YYYY-MM-DD -> itself; anything else pushes an error. */

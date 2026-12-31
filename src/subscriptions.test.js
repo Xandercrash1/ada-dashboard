@@ -98,7 +98,7 @@ check('create: id slug unique', subs.planCreate([{ id: 'mystery' }], [], { name:
 
 const tl = [row('a', 10, 'monthly', true), row('b', 5.5, 'monthly', true), row('c', 120, 'yearly', true), row('d', 18.98, 'monthly', false), row('e', 60, 'yearly', false), row('f', null, 'monthly', false)];
 check('totals: math', subs.computeTotals(tl, { cardArrival: '2026-12-09', cap: 300 }),
-  { onCardMonthly: 15.5, autopay: 55.5, notMovedMonthly: 18.98, notMovedYearly: 60, cap: 300, cardArrival: '2026-12-09', upcomingYearlyOnCard: [], businessMonthly: 0 });
+  { onCardMonthly: 15.5, autopay: 55.5, notMovedMonthly: 18.98, notMovedYearly: 60, cap: 300, cardArrival: '2026-12-09', upcomingYearlyOnCard: [], businessMonthly: 0, overCap: false, overBy: 0, buffer: 10, minPayment: 30 });
 
 // business flag
 {
@@ -135,6 +135,23 @@ check('totals: math', subs.computeTotals(tl, { cardArrival: '2026-12-09', cap: 3
   check('upcoming yearly: small renewal that pushes past the cap is flagged', [capped[0].flagged, capped[0].reason], [true, 'cap']);
 }
 check('totals: empty', subs.computeTotals([]).autopay, 40);
+
+// over the cap (fb-1798430670425): on-card monthly + buffer + minimum payment > cap
+{
+  const st = cap => ({ cardArrival: '2026-12-09', cap });
+  const oc = (rs, cap) => { const t = subs.computeTotals(rs, st(cap), TODAY); return [t.overCap, t.overBy]; };
+  check('overCap: below the cap', oc([row('a', 100, 'monthly', true)], 300), [false, 0]);
+  check('overCap: exactly at the cap is not over', oc([row('a', 260, 'monthly', true)], 300), [false, 0]);
+  check('overCap: one cent past the cap', oc([row('a', 260.01, 'monthly', true)], 300), [true, 0.01]);
+  check('overCap: well over, overBy rounded to cents', oc([row('a', 200.1, 'monthly', true), row('b', 100.2, 'monthly', true)], 300), [true, 40.3]);
+  check('overCap: zero subs under the cap', oc([], 300), [false, 0]);
+  check('overCap: zero subs, cap below buffer + minimum', oc([], 35), [true, 5]);
+  check('overCap: no cap set means no warning', [oc([row('a', 999, 'monthly', true)], undefined), oc([row('a', 999, 'monthly', true)], null), oc([row('a', 999, 'monthly', true)], 0)], [[false, 0], [false, 0], [false, 0]]);
+  check('overCap: cancelled, to-find, off-card and yearly rows are ignored',
+    oc([row('a', 250, 'monthly', true), { ...row('x', 100, 'monthly', true), status: 'cancelled' }, { ...row('y', 100, 'monthly', true), toFind: true }, row('z', 100, 'monthly', false), row('w', 100, 'yearly', true)], 300), [false, 0]);
+  const t = subs.computeTotals([row('a', 10, 'monthly', true)], st(300), TODAY);
+  check('totals: buffer and minimum payment come from the constants', [t.buffer, t.minPayment], [subs.BUFFER, subs.MIN_PAYMENT]);
+}
 
 // --- on-card route (markOnCard) against a temp data dir, plus the shared completion ---
 {
