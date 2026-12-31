@@ -734,11 +734,24 @@ test('GET /api/loop/ready/:id/patch: admin only, path-safe, concatenates *.patch
   fs.writeFileSync(path.join(dir, 'notes.txt'), 'not a patch\n');
   fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ sha256: 'c'.repeat(64) }));
   const secret = path.join(h.home, 'secret.patch'); fs.writeFileSync(secret, 'SECRET\n');
-  fs.symlinkSync(secret, path.join(dir, '0003-link.patch'));
   assert.strictEqual((await call(h.app, 'GET', '/api/loop/ready/fb-123/patch', undefined, false)).status, 403);
   const r = await call(h.app, 'GET', '/api/loop/ready/fb-123/patch');
   assert.strictEqual(r.status, 200); assert.match(r.type, /^text\/plain/);
-  assert.strictEqual(r.text, `Patch: sha256 ${'c'.repeat(12)}\n\nfirst <script>\nsecond\n`);
+  const servedHash = require('crypto').createHash('sha256').update('first <script>\nsecond\n').digest('hex').slice(0, 12);
+  assert.strictEqual(r.text, `Patch: sha256 ${'c'.repeat(12)} (meta.json, what was tested)\nServed: sha256 ${servedHash} (the bytes below)  MISMATCH\n\nfirst <script>\nsecond\n`);
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ sha256: servedHash + 'f'.repeat(52) }));
+  assert.match((await call(h.app, 'GET', '/api/loop/ready/fb-123/patch')).text, new RegExp(`^Patch: sha256 ${servedHash} .*\nServed: sha256 ${servedHash} \\(the bytes below\\)\n\n`));
+  // a symlink named *.patch: the whole thing is refused (409), never followed
+  fs.symlinkSync(secret, path.join(dir, '0003-link.patch'));
+  const l = await call(h.app, 'GET', '/api/loop/ready/fb-123/patch');
+  assert.strictEqual(l.status, 409); assert.ok(!/SECRET/.test(l.text));
+  fs.unlinkSync(path.join(dir, '0003-link.patch')); fs.mkdirSync(path.join(dir, '0004-dir.patch'));
+  assert.strictEqual((await call(h.app, 'GET', '/api/loop/ready/fb-123/patch')).status, 409, 'a folder named *.patch');
+  // a symlinked ready/<id> folder is refused too
+  const elsewhere = tmp('loop-elsewhere-'); fs.writeFileSync(path.join(elsewhere, '0001.patch'), 'SECRET\n');
+  fs.symlinkSync(elsewhere, path.join(h.ops, 'ready', 'fb-555'));
+  const sl = await call(h.app, 'GET', '/api/loop/ready/fb-555/patch');
+  assert.strictEqual(sl.status, 409); assert.ok(!/SECRET/.test(sl.text));
   for (const bad of ['..', 'fb-12a', 'fb-1%2F..%2F..', '%2E%2E%2Fsecret', 'x']) {
     const b = await call(h.app, 'GET', `/api/loop/ready/${bad}/patch`);
     assert.ok([400, 404].includes(b.status), `${bad} -> ${b.status}`); assert.ok(!/SECRET/.test(b.text));
@@ -749,4 +762,26 @@ test('GET /api/loop/ready/:id/patch: admin only, path-safe, concatenates *.patch
   const big = path.join(h.ops, 'ready', 'fb-888'); fs.mkdirSync(big);
   fs.writeFileSync(path.join(big, '0001.patch'), 'x'.repeat(1024 * 1024 + 10)); fs.writeFileSync(path.join(big, '0002.patch'), 'y'.repeat(1024 * 1024));
   assert.strictEqual((await call(h.app, 'GET', '/api/loop/ready/fb-888/patch')).status, 413);
+});
+
+test('Patch hash: only the summary\'s FIRST line counts; a "\rPatch:" or later Patch line inside a diff is ignored', async () => {
+  const h = harness();
+  const tk = mk(h, { stage: 'building' });
+  const C = 'c'.repeat(12);
+  // hash first, then a diff that tries to smuggle another one in after a bare \r and on a later line
+  await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: `Patch: sha256 ${HEX_A}\n+x\rPatch: sha256 ${C}\nPatch: sha256 ${C}\n` });
+  assert.strictEqual(h.tickets.read()[0].readyPatch, HEX_A); assert.strictEqual(deployTasks(h)[0].patchSha, HEX_A);
+  // no hash on the first line: none, even though one appears later
+  await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: `What changed\nPatch: sha256 ${C}\n` });
+  assert.strictEqual(h.tickets.read()[0].readyPatch, undefined);
+  await call(h.app, 'POST', '/api/loop/ready', { ticketId: tk.id, summary: `junk\rPatch: sha256 ${C}\n` });
+  assert.strictEqual(h.tickets.read()[0].readyPatch, undefined, '\\r is not a line break');
+  // the rule reading an older task's notes: only the first line after the header paragraph
+  const rule = h.loopMod.rule(h.tickets, { start: () => null });
+  const t2 = mk(h, { stage: 'ready' });
+  rule({ autoKind: 'deploy', autoKey: t2.id, notes: `Ticket ${t2.id}. header\n\nsummary first\nPatch: sha256 ${C}\n+y\rPatch: sha256 ${C}` }, [], { origin: 'user' });
+  assert.strictEqual(h.tickets.read().find((i) => i.id === t2.id).tickedPatch, undefined);
+  const t3 = mk(h, { stage: 'ready' });
+  rule({ autoKind: 'deploy', autoKey: t3.id, notes: `Ticket ${t3.id}. header\n\nPatch: sha256 ${HEX_B}\n+z\nPatch: sha256 ${C}` }, [], { origin: 'user' });
+  assert.strictEqual(h.tickets.read().find((i) => i.id === t3.id).tickedPatch, HEX_B);
 });

@@ -59,12 +59,14 @@ function rule(tickets, { start = startDeploy } = {}) {
   };
 }
 const noteOn = (tk, line) => (tk.notes ? `${tk.notes}\n${line}` : line);
-// `Patch: sha256 <12 hex>` (the first line of every /api/loop/ready summary the deploy runner writes). The LAST match wins,
-// the same as deploy-ticket.py's notes lookup.
-const PATCH_LINE = /^Patch: sha256 ([0-9a-f]{12})[ \t]*$/gm;
-function patchOf(text) { let m, last = null; PATCH_LINE.lastIndex = 0; while ((m = PATCH_LINE.exec(String(text || '')))) last = m[1]; return last; }
+// `Patch: sha256 <12 hex>`: every /api/loop/ready summary the deploy runner writes starts with it. Only the summary's FIRST
+// line counts (split on \n only, so a "\rPatch: ..." inside a diff can't pose as it); deploy-ticket.py's summary_patch()
+// applies the same rule to a task's notes: the first line after the "Ticket <id>. ..." header and its blank line.
+const PATCH_LINE = /^Patch: sha256 ([0-9a-f]{12})[ \t]*$/;
+function patchOf(summary) { const m = PATCH_LINE.exec(String(summary || '').split('\n', 1)[0]); return m ? m[1] : null; }
+function summaryPatch(notes) { const s = String(notes || ''); const i = s.indexOf('\n\n'); return i < 0 ? null : patchOf(s.slice(i + 2)); }
 const isHex12 = (v) => typeof v === 'string' && /^[0-9a-f]{12}$/.test(v);
-const taskPatch = (task) => (isHex12(task.patchSha) ? task.patchSha : patchOf(task.notes));
+const taskPatch = (task) => (isHex12(task.patchSha) ? task.patchSha : summaryPatch(task.notes));
 const READY_ID = /^fb-\d+$/;
 const PATCH_CAP = 2 * 1024 * 1024;
 
@@ -267,23 +269,23 @@ function create({ app, tickets, store, upsertAutoTask, engine, automation, isAdm
     const id = String(req.params.id || '');
     if (!READY_ID.test(id)) return res.status(400).json({ error: 'Bad ticket id.' });
     const dir = path.join(OPS, 'ready', id);
-    let files;
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.patch')).sort(); } catch (e) { return res.status(404).json({ error: 'No saved change for that ticket.' }); }
-    if (!files.length) return res.status(404).json({ error: 'No saved change for that ticket.' });
-    let total = 0; const parts = [];
-    for (const f of files) {
-      const p = path.join(dir, f);
-      let st; try { st = fs.lstatSync(p); } catch (e) { continue; }
-      if (!st.isFile()) continue;   // no symlinks or folders: only real files inside the ticket's own folder
-      total += st.size;
-      if (total > PATCH_CAP) return res.status(413).json({ error: `The saved change is over ${PATCH_CAP / 1048576} MB; read it on the VPS.` });
-      parts.push(fs.readFileSync(p, 'utf8'));
-    }
-    if (!parts.length) return res.status(404).json({ error: 'No saved change for that ticket.' });
+    const NONE = () => res.status(404).json({ error: 'No saved change for that ticket.' });
+    const ODD = () => res.status(409).json({ error: 'The saved change folder holds something that is not a plain file; read it on the VPS.' });
+    let dst; try { dst = fs.lstatSync(dir); } catch (e) { return NONE(); }
+    if (!dst.isDirectory()) return ODD();   // a symlinked folder is refused, not followed
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.patch')).sort();
+    if (!files.length) return NONE();
+    const stats = files.map((f) => fs.lstatSync(path.join(dir, f)));
+    if (stats.some((st) => !st.isFile())) return ODD();   // a symlink or folder named *.patch: refuse the whole thing
+    if (stats.reduce((n, st) => n + st.size, 0) > PATCH_CAP) return res.status(413).json({ error: `The saved change is over ${PATCH_CAP / 1048576} MB; read it on the VPS.` });
+    const body = Buffer.concat(files.map((f) => fs.readFileSync(path.join(dir, f))));
+    if (body.length > PATCH_CAP) return res.status(413).json({ error: `The saved change is over ${PATCH_CAP / 1048576} MB; read it on the VPS.` });
     let meta = null; try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch (e) { /* none */ }
-    const head = meta && typeof meta.sha256 === 'string' ? `Patch: sha256 ${meta.sha256.slice(0, 12)}\n\n` : '';
+    const metaHash = meta && typeof meta.sha256 === 'string' && /^[0-9a-f]{12}/.test(meta.sha256) ? meta.sha256.slice(0, 12) : 'none';
+    const served = require('crypto').createHash('sha256').update(body).digest('hex').slice(0, 12);
+    const head = `Patch: sha256 ${metaHash} (meta.json, what was tested)\nServed: sha256 ${served} (the bytes below)${served === metaHash ? '' : '  MISMATCH'}\n\n`;
     res.set('Content-Type', 'text/plain; charset=utf-8'); res.set('X-Content-Type-Options', 'nosniff'); res.set('Cache-Control', 'no-store');
-    res.send(head + parts.join(''));
+    res.send(Buffer.concat([Buffer.from(head), body]));
   });
 
   app.get('/api/loop/status', (req, res) => {
