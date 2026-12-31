@@ -121,6 +121,24 @@ function el(tag, cls, text) {
   return n;
 }
 
+// A time from the server as epoch ms, whether it came as an ISO string or a number of ms (NaN if neither).
+function timeMs(t) {
+  if (typeof t === 'number') return t;
+  if (typeof t === 'string' && t.trim()) return /^\d+$/.test(t.trim()) ? Number(t.trim()) : Date.parse(t);
+  return NaN;
+}
+// 'alerts feed down since Tue 3 PM, last good 2h ago' (times in New York, like the rest of Home).
+function feedLine(c, now) {
+  const ago = ms => {
+    const m = Math.max(0, Math.round(ms / 60000));
+    return m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+  };
+  const since = t => new Date(t).toLocaleString('en-US', { timeZone: TZ, weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const down = timeMs(c.downSince), ok = timeMs(c.lastOkAt);
+  return `${String(c.source || 'a feed')} down${Number.isFinite(down) ? ' since ' + since(down) : ''}, `
+    + (Number.isFinite(ok) ? 'last good ' + ago(now - ok) : 'no good reading yet');
+}
+
 async function getJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(url + ': HTTP ' + res.status);
@@ -142,6 +160,7 @@ class HomeView extends HTMLElement {
     this.events = [];
     this.innerHTML = `<div class="h-wrap">
       <header><h1 data-r="hello"></h1><p class="h-sub" data-r="date"></p></header>
+      <p class="h-note" data-r="feeds" role="status" hidden></p>
       <section aria-labelledby="h-props" data-r="props" hidden><h2 id="h-props">Proposals</h2>
         <p class="h-sum" data-r="psum"></p>
         <ul class="h-rows" data-r="prows"></ul>
@@ -296,6 +315,7 @@ class HomeView extends HTMLElement {
     if (this.isAdmin && this.me.username === 'alex') this.pollBuild(false);
     if (this.isAdmin && this.me.username === 'alex') this.loadDeploys();
     if (this.isAdmin) this.loadDecisions();
+    if (this.isAdmin) this.loadFeeds();
     if (this.isAdmin && this.me.username === 'alex') this.loadOverdue();
   }
 
@@ -305,6 +325,17 @@ class HomeView extends HTMLElement {
     const show = !!this.me && !!this.me.username && (this.me.role === 'admin' || this.me.role === '303');
     this.r.chores.hidden = !show;
     if (show && this.r.chboard && typeof this.r.chboard.load === 'function') this.r.chboard.load();
+  }
+
+  // Outside feeds (fb-1798084984645): one line listing only the sources that are down now, each with when it went down
+  // and its last good reading. Hidden when all is well or the list can't be loaded. Built with textContent only.
+  async loadFeeds() {
+    let list = null;
+    try { list = await getJson('/api/conditions'); } catch (e) { /* no line */ }
+    const down = Array.isArray(list) ? list.filter(c => c && c.state === 'down') : [];
+    this.r.feeds.hidden = !down.length;
+    if (!down.length) { this.r.feeds.textContent = ''; return; }
+    this.r.feeds.textContent = 'Outside feeds: ' + down.map(c => feedLine(c, Date.now())).join('; ');
   }
 
   // Self-improvement loop (Alex, 2026-11-25): ideas the nightly loop proposed, each Approve / Decline / Later.
