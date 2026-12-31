@@ -58,8 +58,8 @@ test('repeating tick: Undo posts no entry id', async () => {
   assert.deepStrictEqual(w.posts[0].body, {});
 });
 
-test('no Undo for a Deploy task, a page-cleanup task, an automatic completion or an unknown response', () => {
-  for (const result of [{ completedEntry: { id: 'c', autoKind: 'deploy' } }, { completedEntry: { id: 'c', autoKind: 'page-cleanup' } },
+test('no Undo for a Deploy task, an automatic completion or an unknown response', () => {
+  for (const result of [{ completedEntry: { id: 'c', autoKind: 'deploy' } },
     { completedEntry: { id: 'c', source: 'automation:ticket-task' } }, { success: true }, null]) {
     const w = load();
     w.window.showUndoToast({ id: 'x', result });

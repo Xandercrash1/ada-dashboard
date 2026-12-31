@@ -1,7 +1,7 @@
 // Undo for task ticks (fb-1797884397511). Classic script; defines two globals:
 //   window.showUndoToast({ id, result, name, onUndone })
 //     After a successful tick: one toast at a time, 10 seconds, a big Undo button. `result` is the /complete response
-//     body (one-time: { completedEntry }, repeating: the updated task). No toast for Deploy or page-cleanup tasks.
+//     body (one-time: { completedEntry }, repeating: the updated task). No toast for Deploy tasks.
 //     Undo posts to /api/todo/tasks/:id/reopen ({ entryId } for a one-time task), then calls onUndone() to refresh.
 //   window.renderRecentCompleted(box, { onChange })
 //     The "Recently completed" list (last 3 days) from GET /api/todo/completed: Reopen on entries with canUndo
@@ -10,7 +10,7 @@
 (function () {
   const SECONDS = 10;
   const DAYS = 3;
-  const NO_UNDO_KINDS = ['deploy', 'page-cleanup'];   // a Deploy tick starts a deploy; the server refuses these too
+  const NO_UNDO_KINDS = ['deploy'];   // a Deploy tick starts a deploy; the server refuses these too
   let current = null;
 
   function el(tag, cls, text) {

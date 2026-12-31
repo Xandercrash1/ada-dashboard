@@ -32,13 +32,14 @@ function create({ store, automation, canSee, view = (t) => t, sync = () => {} })
   }
 
   function listCompleted(req) {
-    const tasks = store.readTasks();
-    return store.readCompleted().filter((c) => canSee(req.user, c))
-      .sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt))
-      .map(({ undo, ...c }) => {
-        const no = undo ? automation.reopenBlocker({ ...c, undo }, tasks) : { error: 'Checked off before Undo existed.' };
-        return { ...c, canUndo: !no, ...(no ? { undoBlocked: no.error } : {}) };
-      });
+    const items = store.readCompleted().filter((c) => canSee(req.user, c)).sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt));
+    const withUndo = items.filter((c) => c.undo);
+    const blocked = new Map(automation.reopenBlockers(withUndo).map((no, i) => [withUndo[i], no]));   // the log and tasks read once
+    return items.map((c) => {
+      const { undo, ...rest } = c;
+      const no = undo ? blocked.get(c) : { error: 'Checked off before Undo existed.' };
+      return { ...rest, canUndo: !no, ...(no ? { undoBlocked: no.error } : {}) };
+    });
   }
 
   return { reopen, listCompleted, mount(app) { app.post('/api/todo/tasks/:id/reopen', reopen); } };

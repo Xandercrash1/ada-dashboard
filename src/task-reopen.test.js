@@ -11,7 +11,7 @@ const T = require('./ticket-store');
 const TT = require('./ticket-tasks');
 const sharing = require('./sharing');
 
-function world({ withTickets = false, realClock = false } = {}) {
+function world({ withTickets = false, realClock = false, hooks = null } = {}) {
   A.rules.clear();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reopen-test-'));
   const f = (n) => path.join(dir, n);
@@ -22,7 +22,7 @@ function world({ withTickets = false, realClock = false } = {}) {
   const clock = realClock ? () => new Date() : () => new Date(t);
   const tickets = withTickets ? T.open(dir) : null;
   if (withTickets) A.register('ticket-task', { onComplete: TT.rule(tickets) });
-  const auto = A.create({ store, engine, sharing, dataDir: dir, clock, reopenHooks: withTickets ? TT.reopenHooks(tickets) : null });
+  const auto = A.create({ store, engine, sharing, dataDir: dir, clock, reopenHooks: hooks || (withTickets ? TT.reopenHooks(tickets) : null) });
   const sync = withTickets ? TT.create({ tickets, store, automation: auto, upsertAutoTask: A.upsertAutoTask, engine }).sync : null;
   const tick = (id, opts) => auto.completeLocked(store.readTasks(), store.readTasks().find((x) => x.id === id), opts);
   return { dir, store, auto, rd, wr, tickets, sync, tick, advance: (ms) => { t += ms; } };
@@ -115,7 +115,7 @@ test('repeating tick: Undo restores the previous dates exactly; refuses when the
   assert.strictEqual(w.store.readTasks()[0].nextDue, '2026-12-30');
 });
 
-test('Deploy and page-cleanup tasks are never reopened, from the toast or the list', () => {
+test('Deploy tasks are never reopened, from the toast or the list', () => {
   const w = world();
   w.store.writeTasks([{ id: 'd', type: 'scheduled', name: 'Deploy: X (tested)', autoKind: 'deploy', autoKey: 'fb-1', dueDate: '2026-12-21' }]);
   const r = w.tick('d');
@@ -185,6 +185,47 @@ test('a rule that finished later on the worker still counts toward "not reversed
   w.tick('task-ez');
   fail = false; w.advance(70e3); w.auto.drain();
   assert.deepStrictEqual(w.auto.reopenLocked({ taskId: 'task-ez' }).body.notReversed, ['late']);
+});
+
+test('review fix 1: a hook that throws changes nothing: queued retries stay queued, done keys stay, the tick stands', () => {
+  const w = world({ hooks: { check: () => null, apply: () => { throw new Error('ticket lock timed out'); } } });
+  let fail = true, runs = 0;
+  A.register('flaky', { onComplete: () => { runs++; if (fail) throw new Error('boom'); } });
+  A.register('outside', { onComplete: (task, tasks, ctx) => { ctx.markActed(); } });
+  w.store.writeTasks([ezpass()]);
+  w.tick('task-ez');
+  const queue = w.rd('automation-queue.json'), done = w.rd('automation-done.json', {}), log = w.rd('automation-log.json');
+  assert.strictEqual(queue.length, 1);
+  assert.throws(() => w.auto.reopenLocked({ taskId: 'task-ez' }), /ticket lock timed out/);
+  assert.deepStrictEqual(w.rd('automation-queue.json'), queue);
+  assert.deepStrictEqual(w.rd('automation-done.json', {}), done);
+  assert.deepStrictEqual(w.rd('automation-log.json'), log, 'nothing logged as cancelled');
+  assert.deepStrictEqual(w.store.readTasks(), []); assert.strictEqual(w.store.readCompleted().length, 1);
+  fail = false; w.advance(70e3); w.auto.drain();
+  assert.strictEqual(runs, 2, 'the retry still runs');
+});
+
+test('review fix 2: a repeating task ticked twice the same day: undoing the second never reports or clears the first tick', () => {
+  const w = world();
+  let outside = 0;
+  A.register('outside', { onComplete: (task, tasks, ctx) => { outside++; ctx.markActed(); } });
+  A.register('noop', { onComplete: () => undefined });
+  w.store.writeTasks([{ id: 'r', type: 'recurring', name: 'Feed cats', frequency: 'Daily', nextDue: '2026-12-21' }]);
+  w.tick('r'); w.tick('r');   // the second (early) tick queues nothing: today's keys are done
+  const recs = w.rd('automation-undo.json');
+  assert.strictEqual(recs.length, 2);
+  assert.strictEqual(recs[0].keys.length, 2); assert.deepStrictEqual(recs[1].keys, []);
+  const doneBefore = Object.keys(w.rd('automation-done.json', {})).sort();
+  const second = w.auto.reopenLocked({ taskId: 'r' });
+  assert.strictEqual(second.status, 200);
+  assert.deepStrictEqual(second.body.notReversed, [], 'the first tick\'s effect is not this tick\'s');
+  assert.deepStrictEqual(Object.keys(w.rd('automation-done.json', {})).sort(), doneBefore, 'first tick\'s done keys untouched');
+  assert.strictEqual(w.store.readTasks()[0].nextDue, '2026-12-22');
+  const first = w.auto.reopenLocked({ taskId: 'r' });
+  assert.deepStrictEqual(first.body.notReversed, ['outside']);
+  assert.strictEqual(w.store.readTasks()[0].nextDue, '2026-12-21');
+  w.tick('r');
+  assert.strictEqual(outside, 1, 'what still stands never runs twice');
 });
 
 // --- Tickets (review finding 2 and the same bug class) ---
@@ -258,6 +299,11 @@ test('routes: visibility like /complete, 404s, the list carries canUndo and neve
     { id: 'd', type: 'scheduled', name: 'Deploy: X', autoKind: 'deploy', autoKey: 'fb-1', dueDate: '2026-12-21' }]);
   const ez = w.tick('task-ez').body.completedEntry, pg = w.tick('p').body.completedEntry;
   w.tick('d');
+  // review fix 3: the list reads the automation log once, however many entries it has
+  const origRead = fs.readFileSync; let logReads = 0;
+  fs.readFileSync = function (f, ...rest) { if (String(f).endsWith('automation-log.json')) logReads++; return origRead.call(this, f, ...rest); };
+  try { assert.strictEqual(routes.listCompleted({ user: { username: 'alex', role: 'admin' } }).length, 3); } finally { fs.readFileSync = origRead; }
+  assert.strictEqual(logReads, 1);
   const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const base = `http://127.0.0.1:${srv.address().port}`;
   const post = (id, user, role, body = {}) => fetch(`${base}/api/todo/tasks/${id}/reopen`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-user': user, 'x-role': role }, body: JSON.stringify(body) });

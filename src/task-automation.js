@@ -31,7 +31,7 @@ const rules = new Map();
 
 // Undo of a tick (fb-1797884397511): docs/TASK-AUTOMATION.md § Undo.
 const UNDO_FILE = 'automation-undo.json', UNDO_KEEP = 200, REOPEN_DAYS = 3;
-const NO_REOPEN_KINDS = ['deploy', 'page-cleanup'];   // a Deploy tick starts a deploy: it is never undone
+const NO_REOPEN_KINDS = ['deploy'];   // a Deploy tick starts a deploy: it is never undone
 
 function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock = () => new Date(), onDeadLetter = null, reopenHooks = null }) {
   const file = (n) => path.join(dataDir, n);
@@ -160,10 +160,11 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
       const anchor = task.nextDue && task.nextDue > today ? task.nextDue : today;
       const nextDue = engine.calcNextDue(task.frequency, anchor);
       if (nextDue === null) return { status: 400, body: { error: `Cannot complete "${task.name}": frequency "${task.frequency}" is unparseable, so no next due date could be computed.` } };
-      const all = jobsFor(task, { source, depth }), jobs = enqueue(all);
+      const jobs = enqueue(jobsFor(task, { source, depth }));
       const updated = { ...task, lastCompleted: today, nextDue, updatedAt: now() };   // dueTime untouched (spread)
       // Undo record first: if the save below never happens, its dates won't match and reopenLocked refuses it.
-      const rec = { id: `undo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, taskId: task.id, at: now(), source, keys: all.map((j) => j.key),
+      // keys = only the jobs THIS tick queued: a second tick the same day gets none of the first tick's keys (or effects).
+      const rec = { id: `undo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, taskId: task.id, at: now(), source, keys: jobs.map((j) => j.key),
         prev: { lastCompleted: task.lastCompleted, nextDue: task.nextDue, updatedAt: task.updatedAt }, next: { lastCompleted: today, nextDue, updatedAt: updated.updatedAt } };
       write(UNDO_FILE, read(UNDO_FILE, []).concat(rec).slice(-UNDO_KEEP));
       store.writeTasks(tasks.map((t) => (t.id === task.id ? updated : t)));   // repeating completions are NOT logged to history (spec §5.3/§5.4)
@@ -173,12 +174,12 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
       if (acted.length) write(UNDO_FILE, read(UNDO_FILE, []).map((u) => (u.id === rec.id ? { ...u, acted } : u)));
       return { status: 200, body };
     }
-    const all = jobsFor(task, { source, depth }), jobs = enqueue(all);
+    const jobs = enqueue(jobsFor(task, { source, depth }));
     // History BEFORE removal: the order is load-bearing (contract §4).
     const completed = store.readCompleted();
     const entry = { id: `completed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, taskId: task.id, name: task.name, project: task.project, type: task.type,
       completedAt: now(), notes: task.notes || '', tags: [], ...(sharing ? sharing.view(task) : {}), ...(source !== 'user' ? { source } : {}), ...(task.autoKind ? { autoKind: task.autoKind } : {}),
-      undo: { snapshot: JSON.parse(JSON.stringify(task)), keys: all.map((j) => j.key) } };   // the task exactly as it was, for reopenLocked
+      undo: { snapshot: JSON.parse(JSON.stringify(task)), keys: jobs.map((j) => j.key) } };   // keys: only the jobs this tick queued   // the task exactly as it was, for reopenLocked
     completed.unshift(entry);
     store.writeCompleted(pruneUndo(completed));
     store.writeTasks(tasks.filter((t) => t.id !== task.id));   // id-targeted (§1.1): only this row, even with duplicate names
@@ -246,9 +247,9 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
   const tooOld = (iso) => !(Date.parse(iso) >= Date.parse(now()) - REOPEN_DAYS * 86400e3);
   const sameAuto = (a, b) => a.autoKind === b.autoKind && (b.autoKey == null ? a.autoKey == null : a.autoKey === b.autoKey);
   // The rules that changed something during the tick: saved on the record, plus jobs that finished later on the worker.
-  function actedFor(rec) {
+  function actedFor(rec, logLines = read('automation-log.json', [])) {
     const keys = new Set(rec.keys || []), out = (rec.acted || []).slice(), have = new Set(out.map((a) => a.key));
-    for (const l of read('automation-log.json', [])) {
+    for (const l of logLines) {
       if (l.result !== 'done' || !l.acted || !keys.has(l.key) || have.has(l.key)) continue;
       have.add(l.key); out.push({ rule: l.rule, key: l.key, ...(l.detail ? { detail: l.detail } : {}) });
     }
@@ -257,18 +258,23 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
   function commonBlocker(task, source, at, acted) {
     if (tooOld(at)) return refuse(410, `Checked off more than ${REOPEN_DAYS} days ago, so it can no longer be reopened.`);
     if (isAuto(source)) return refuse(409, 'This was checked off automatically (its ticket or rule closed it), so Undo would only close it again.');
-    if (NO_REOPEN_KINDS.includes(task.autoKind)) return refuse(400, task.autoKind === 'deploy' ? 'Ticking a Deploy task started a deploy, so it can’t be undone.' : `A ${task.autoKind} task can’t be reopened.`);
+    if (NO_REOPEN_KINDS.includes(task.autoKind)) return refuse(400, 'Ticking a Deploy task started a deploy, so it can’t be undone.');
     const why = reopenHooks && reopenHooks.check ? reopenHooks.check(task, acted) : null;
     return why ? refuse(409, why) : null;
   }
   // -> null when this completed entry can be reopened now, else { status, error }. The completed list uses it for canUndo.
-  function reopenBlocker(entry, tasks = store.readTasks()) {
+  function reopenBlocker(entry, tasks = store.readTasks(), logLines) {
     const snap = entry && entry.undo && entry.undo.snapshot;
     if (!snap) return refuse(409, 'This was checked off before Undo existed, so it can’t be reopened here.');
     if (tooOld(entry.completedAt)) return refuse(410, `Checked off more than ${REOPEN_DAYS} days ago, so it can no longer be reopened.`);
     if (tasks.some((t) => t.id === snap.id)) return refuse(409, 'That task is already on your list.');
     if (snap.autoKind && tasks.some((t) => sameAuto(t, snap))) return refuse(409, 'A newer copy of this automatic task is already on your list.');
-    return commonBlocker(snap, entry.source, entry.completedAt, actedFor(entry.undo));
+    return commonBlocker(snap, entry.source, entry.completedAt, actedFor(entry.undo, logLines));
+  }
+  // The same for a whole list (the completed page): the task list and the automation log are read once.
+  function reopenBlockers(entries, tasks = store.readTasks()) {
+    const lg = read('automation-log.json', []);
+    return entries.map((e) => reopenBlocker(e, tasks, lg));
   }
   // Queued jobs of an undone tick must not act later (a retried job is 'confirmed' and would run on a restored task).
   function cancelPending(keys) {
@@ -288,15 +294,17 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
     if (lg.some((l) => l.result === 'done' && set.has(l.key))) write('automation-log.json', lg.map((l) => (l.result === 'done' && set.has(l.key) ? { ...l, result: 'undone' } : l)));
   }
   const noteFor = (r) => (r === 'then' ? 'Its follow-up task was already changed or done, so it stays.' : (rules.get(r) && rules.get(r).undoNote) || `${r}: what it did when the task was ticked stays done.`);
-  // Shared tail of both paths: hooks first (a throw writes nothing), then done keys, then the result.
+  // Shared tail of both paths. The hooks run first, so if one throws nothing at all has been written: queued retries
+  // stay queued and done keys stay set (the tick stands as it was). Then pending jobs are cancelled and keys cleared.
   function undoEffects(task, rec, reversed) {
     const acted = actedFor(rec);
     const hooked = reopenHooks && reopenHooks.apply ? reopenHooks.apply(task, acted) || [] : [];
+    const cancelled = cancelPending(rec.keys);
     for (const r of hooked) if (!reversed.includes(r)) reversed.push(r);
     const notReversed = [...new Set(acted.map((a) => a.rule).filter((r) => !reversed.includes(r)))];
     const keep = new Set(acted.filter((a) => notReversed.includes(a.rule)).map((a) => a.key));   // never run twice what still stands
     clearDone((rec.keys || []).filter((k) => !keep.has(k)));
-    return { reversed, notReversed, notes: notReversed.map(noteFor) };
+    return { reversed, notReversed, notes: notReversed.map(noteFor), cancelled };
   }
 
   /*
@@ -313,7 +321,6 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
       if (cur.lastCompleted !== rec.next.lastCompleted || cur.nextDue !== rec.next.nextDue) return no(refuse(409, 'This repeating task has changed since it was ticked, so it was left as it is.'));
       const blocked = commonBlocker(cur, rec.source, rec.at, actedFor(rec));
       if (blocked) return no(blocked);
-      const cancelled = cancelPending(rec.keys);
       const fx = undoEffects(cur, rec, ['dates']);
       const restored = { ...cur };
       for (const f of ['lastCompleted', 'nextDue']) { if (rec.prev[f] == null) delete restored[f]; else restored[f] = rec.prev[f]; }
@@ -322,7 +329,7 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
       store.writeTasks(tasks.map((t) => (t.id === cur.id ? restored : t)));
       write(UNDO_FILE, read(UNDO_FILE, []).filter((u) => u.id !== rec.id));
       log({ key: `reopen:${cur.id}`, rule: 'reopen', taskId: cur.id, result: 'reopened', reversed: fx.reversed, notReversed: fx.notReversed });
-      return { status: 200, body: { task: restored, ...fx, cancelled } };
+      return { status: 200, body: { task: restored, ...fx } };
     }
     const completed = store.readCompleted();
     const entry = entryId ? completed.find((c) => c.id === entryId)
@@ -337,15 +344,14 @@ function create({ store, engine, sharing = null, dataDir = store.DATA_DIR, clock
       const f = next.find((t) => t.autoKind === 'then' && t.autoKey === snap.id);
       if (f && f.createdAt === f.updatedAt && !(Date.parse(f.createdAt) < Date.parse(entry.completedAt))) { next = next.filter((t) => t !== f); reversed.push('then'); }
     }
-    const cancelled = cancelPending(entry.undo.keys);
     const fx = undoEffects(snap, entry.undo, reversed);
     store.writeTasks(next);   // the task first: a crash before the next write leaves it on the list AND in history, never lost
     store.writeCompleted(store.readCompleted().filter((c) => c.id !== entry.id));
     log({ key: `reopen:${snap.id}`, rule: 'reopen', taskId: snap.id, result: 'reopened', reversed: fx.reversed, notReversed: fx.notReversed });
-    return { status: 200, body: { task: snap, ...fx, cancelled } };
+    return { status: 200, body: { task: snap, ...fx } };
   }
 
-  return { completeLocked, reopenLocked, reopenBlocker, resolveAuto, drain, status, enqueue, retryDead };
+  return { completeLocked, reopenLocked, reopenBlocker, reopenBlockers, resolveAuto, drain, status, enqueue, retryDead };
 }
 
 /*
