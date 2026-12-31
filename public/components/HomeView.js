@@ -219,6 +219,14 @@ class HomeView extends HTMLElement {
     this.r = {};
     this.querySelectorAll('[data-r]').forEach(n => { this.r[n.dataset.r] = n; });
     this.r.nedit.onclick = () => window.openAnnouncementModal();
+    // A photo that fails to load is dropped; each failure removes one entry, so this ends at the empty prompt.
+    this.r.img.addEventListener('error', () => {
+      const bad = this.shownPhoto;
+      if (!bad || !this.photos) return;
+      this.photos = this.photos.filter(f => f !== bad);
+      this.shownPhoto = null;
+      this.drawPhoto();
+    });
     this.r.retry.onclick = () => this.loadTasks();
     this.r.eretry.onclick = () => this.loadEvents();
     this.r.all.onclick = () => window.switchTab('todo');
@@ -1087,7 +1095,8 @@ class HomeView extends HTMLElement {
     const photos = this.photos || [];
     this.r.img.hidden = !photos.length;
     this.r.empty.hidden = !!photos.length;
-    if (photos.length) this.r.img.src = photos[this.photoAt % photos.length].path;
+    this.shownPhoto = photos.length ? photos[this.photoAt % photos.length] : null;
+    if (this.shownPhoto) this.r.img.src = this.shownPhoto.path;
   }
 
   startPhotoTimer() {
