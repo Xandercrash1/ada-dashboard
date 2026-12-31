@@ -53,6 +53,29 @@ test('ran out: a dismissed line stays gone; an item without a warn level leaves 
   } finally { s.close(); }
 });
 
+test('ran out: editing the amount to 0 or tossing as used up counts as used up', async () => {
+  const { s, call } = server();
+  try {
+    let r = await call('POST', '/items', { name: 'Eggs', qty: 2, unit: '', lowAt: 2, expiresOn: '2026-12-30' });
+    r = await call('PATCH', `/items/${r.body.item.id}`, { qty: 0 });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.state.items.length, 0);
+    assert.deepStrictEqual(line(r.body.state, 'Eggs').why, ['ran out']);
+    await call('DELETE', `/restock/${encodeURIComponent(line(r.body.state, 'Eggs').key)}`);
+    r = await call('POST', '/items', { name: 'Milk', qty: 1, unit: '', lowAt: 1, expiresOn: '2026-12-30' });
+    r = await call('DELETE', `/items/${r.body.item.id}?reason=used%20up`);
+    assert.strictEqual(r.body.state.items.length, 0);
+    assert.deepStrictEqual(line(r.body.state, 'Milk').why, ['ran out']);
+    r = await call('POST', '/items', { name: 'Salt', qty: 1, unit: '', expiresOn: '2026-12-30' });
+    r = await call('PATCH', `/items/${r.body.item.id}`, { qty: 0 });
+    assert.strictEqual(r.body.state.items.length, 0);
+    assert.strictEqual(line(r.body.state, 'Salt'), undefined);
+    r = await call('POST', '/items', { name: 'Pepper', qty: 1, unit: '', lowAt: 1, expiresOn: '2026-12-30' });
+    r = await call('DELETE', `/items/${r.body.item.id}?reason=spoiled`);
+    assert.strictEqual(line(r.body.state, 'Pepper'), undefined);
+  } finally { s.close(); }
+});
+
 test('keep in stock: below the amount is listed, enough is not, all-expired counts as zero', async () => {
   const { s, call } = server();
   try {

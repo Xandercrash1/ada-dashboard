@@ -173,6 +173,13 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     return { ...it, gone };
   }
 
+  // Take a row out because it is used up; remember it for the restock list when it has a warn level.
+  function retireUsedUp(d, it) {
+    d.items = d.items.filter((i) => i !== it);
+    if (it.lowAt != null && it.lowAt !== '' && !d.items.some((i) => R.keyOf(i.name) === R.keyOf(it.name))) setRanOut(d, it);
+  }
+  const isUsedUp = (reason) => String(reason || '').trim().toLowerCase() === 'used up';
+
   // ---- recipes and plan
   function cleanRecipe(b, prev) {
     const name = line(b.name !== undefined ? b.name : prev && prev.name, 100, 'Recipe name');
@@ -336,7 +343,8 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
     });
     for (const x of (Array.isArray(b.remove) ? b.remove : []).slice(0, 30)) tryIt(() => {
       const it = byName(d, x.name); if (!it) throw new Error(`No ${x.name} in the inventory.`);
-      d.items = d.items.filter((i) => i !== it); note(d, 'assistant', `Removed ${it.name}${x.reason ? ` (${x.reason})` : ''}`); done.push(`Removed ${it.name}`);
+      if (isUsedUp(x.reason)) retireUsedUp(d, it); else d.items = d.items.filter((i) => i !== it);
+      note(d, 'assistant', `Removed ${it.name}${x.reason ? ` (${x.reason})` : ''}`); done.push(`Removed ${it.name}`);
     });
     for (const mv of (Array.isArray(b.move) ? b.move : []).slice(0, 30)) tryIt(() => {
       const it = byName(d, mv.name); if (!it) throw new Error(`No ${mv.name} in the inventory.`);
@@ -455,12 +463,14 @@ function create({ dataDir, limits, runAssistant = defaultRun, classify = default
       const d = load(user); const it = d.items.find((i) => i.id === req.params.id); if (!it) throw badRequest('That item is gone.');
       const was = it.location, wasCat = it.category; Object.assign(it, cleanItem(body(req), it));
       if (body(req).category !== undefined && it.category !== wasCat) logDecision({ name: it.name, category: it.category, from: wasCat, source: 'fix', who: req.kWho });
+      if (it.qty <= 0.0001) { retireUsedUp(d, it); note(d, req.kWho, `Used ${it.name} (all gone)`); save(user, d); return res.json({ state: stateView(d, req) }); }
       note(d, req.kWho, was !== it.location ? `Moved ${it.name} to the ${it.location}` : `Changed ${it.name}`); save(user, d); res.json({ state: stateView(d, req) });
     }));
     router.post('/items/:id/use', guard((req, res, user) => { const d = load(user); if (!useItem(d, req.params.id, qtyOf(body(req).qty), req.kWho)) throw badRequest('That item is gone.'); save(user, d); res.json({ state: stateView(d, req) }); }));
     router.delete('/items/:id', guard((req, res, user) => {
       const d = load(user); const it = d.items.find((i) => i.id === req.params.id); if (!it) throw badRequest('That item is gone.');
-      d.items = d.items.filter((i) => i !== it); note(d, req.kWho, `Removed ${it.name}${req.query.reason ? ` (${line(req.query.reason, 30, 'Reason', false)})` : ''}`); save(user, d); res.json({ state: stateView(d, req) });
+      if (isUsedUp(req.query.reason)) retireUsedUp(d, it); else d.items = d.items.filter((i) => i !== it);
+      note(d, req.kWho, `Removed ${it.name}${req.query.reason ? ` (${line(req.query.reason, 30, 'Reason', false)})` : ''}`); save(user, d); res.json({ state: stateView(d, req) });
     }));
 
     // Keep in stock: PUT { name, unit, amount } saves or changes it; amount empty or 0 removes it.
