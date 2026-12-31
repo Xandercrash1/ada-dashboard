@@ -55,7 +55,7 @@ ada-home .h-event { flex-wrap: wrap; }
 ada-home .h-event .h-edit { display: flex; gap: 8px; margin-left: auto; }
 ada-home .h-form { display: grid; gap: 12px; }
 ada-home .h-form label.h-field { display: grid; gap: 4px; font-size: .875rem; }
-ada-home .h-form .h-field input { box-sizing: border-box; width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid var(--h-line); border-radius: 8px; background: var(--h-surface); color: inherit; }
+ada-home .h-form .h-field input { box-sizing: border-box; width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid var(--h-line); border-radius: 8px; background: var(--h-surface); color: inherit; font: inherit; font-size: max(16px, 1rem); }
 ada-home .h-form .h-times { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 ada-home .h-link { justify-self: start; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--h-link); font-weight: 600; text-decoration: underline; cursor: pointer; }
 ada-home .h-notice-title { margin: 0; font-weight: 600; }
