@@ -161,7 +161,7 @@
     S.copying = true; S.err = ''; S.msg = ''; render();
     try {
       const r = await api('/api/nutrition/entries/copy', { method: 'POST', body: { from: shiftDate(to, -1), to, meal: meal || undefined } });
-      if (r.copied) S.hist = null; else S.msg = 'Nothing was logged there the day before, so there is nothing to copy.';
+      if (r.copied) S.hist = null; else if (r.skipped) S.msg = 'That day already has food logged'; else S.msg = 'Nothing was logged there the day before, so there is nothing to copy.';
       await loadDay();
     } catch (e) { S.err = e.message; }
     S.copying = false; render();

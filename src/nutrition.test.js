@@ -137,6 +137,23 @@ test('copy a day or a meal: new ids, source untouched, bad dates and a full log 
   assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-22' })).status, 400);
   assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).entries.length, 5998);
 });
+test('copy twice to the same day is skipped; one meal still copies when other meals exist', async (ctx) => {
+  const t = await setup();
+  ctx.after(() => t.close());
+  const post = (body) => t.call('amy', '303', 'POST', '/entries', food(body));
+  for (const [name, meal] of [['Oats', 'breakfast'], ['Rice', 'lunch']]) await post({ name, meal, date: '2026-11-18' });
+  const copy = (body) => t.call('amy', '303', 'POST', '/entries/copy', body);
+  const count = async (d) => (await t.call('amy', '303', 'GET', '/day?date=' + d)).json.entries.length;
+  assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-19' })).json.copied, 2);
+  const second = await copy({ from: '2026-11-18', to: '2026-11-19' });
+  assert.deepStrictEqual(second.json, { copied: 0, skipped: true });
+  assert.strictEqual(await count('2026-11-19'), 2);
+  // Only breakfast on the target: copying lunch still works, copying breakfast again is skipped.
+  await post({ name: 'Toast', meal: 'breakfast', date: '2026-11-20' });
+  assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-20', meal: 'lunch' })).json.copied, 1);
+  assert.strictEqual((await copy({ from: '2026-11-18', to: '2026-11-20', meal: 'lunch' })).json.skipped, true);
+  assert.strictEqual(await count('2026-11-20'), 2);
+});
 test('isolation: user B cannot read, edit or delete user A data; admin sees only own', async () => {
   const t = await setup();
   const a = await t.call('amy', '303', 'POST', '/entries', food({ name: 'Secret cake' }));

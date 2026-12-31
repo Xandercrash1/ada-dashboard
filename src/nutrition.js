@@ -914,6 +914,8 @@ function create({ dataDir, limits, runCoach = defaultRunCoach, clock = () => new
       if (from === to) throw badRequest('Pick two different days.');
       if (meal !== undefined && !MEALS.includes(meal)) throw badRequest('meal must be breakfast, lunch, dinner or snack.');
       const d = load(user);
+      // A repeat tap, a second tab or a retry must not double the day: skip when the target already holds food for this copy.
+      if (d.entries.some((e) => e.date === to && (meal === undefined || e.meal === meal))) return res.json({ copied: 0, skipped: true });
       const source = d.entries.filter((e) => e.date === from && (meal === undefined || e.meal === meal));
       if (d.entries.length + source.length > MAX_ENTRIES) throw badRequest('The food log is full.');
       const at = clock().toISOString();
