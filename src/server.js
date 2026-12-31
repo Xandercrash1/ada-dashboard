@@ -231,6 +231,7 @@ if (!fs.existsSync(PAGES_REGISTRY_FILE)) {
 
 // Tickets: one locked write path for every writer (src/ticket-store.js, docs/TASK-AUTOMATION.md § Tickets).
 const tickets = require('./ticket-store').open(DATA_DIR);
+const conditions = require('./conditions');
 function readFeedback() { return tickets.read(); }
 
 // --- Notifications store (fb-1787765370485) ---------------------------------
@@ -4453,9 +4454,18 @@ app.post('/api/feedback', (req, res) => {
   const { type, title, body, urgency, dedupeKey, needsAlex } = req.body || {};
   // Only admins and the server's own scripts may flag a ticket for Alex or key it (pages users file plain tickets).
   const trusted = isAdminReq(req);
+  // An outside-feed error title ('<project>: error: <feed> fetch failed: ... (fetch_x)') folds into one cond: ticket per
+  // feed, even over the reporter's own key (keyed on the exact wording); that key is kept on the ticket (fb-1798084984645).
+  const condKey = trusted ? conditions.conditionKey(title) : null;
   let r;
-  try { r = tickets.create({ type, title, body, urgency, dedupeKey: trusted ? dedupeKey : undefined, needsAlex: trusted && needsAlex === true ? true : undefined,
-    ...(trusted ? { stage: (req.body || {}).stage, kind: (req.body || {}).kind, source: (req.body || {}).source, device: (req.body || {}).device, question: (req.body || {}).question, choices: (req.body || {}).choices } : {}) }); }
+  try {
+    r = tickets.withLock(() => {
+      const out = tickets.create({ type, title, body, urgency, dedupeKey: condKey || (trusted ? dedupeKey : undefined), needsAlex: trusted && needsAlex === true ? true : undefined,
+        ...(trusted ? { stage: (req.body || {}).stage, kind: (req.body || {}).kind, source: (req.body || {}).source, device: (req.body || {}).device, question: (req.body || {}).question, choices: (req.body || {}).choices } : {}) });
+      if (condKey && !out.error) conditions.rememberAlias(tickets, condKey, dedupeKey, out.outcome);
+      return out;
+    });
+  }
   catch (e) { return res.status(500).json({ error: e.message }); }
   if (r.error) return res.status(400).json({ error: r.error });
   syncTicketTasks();
@@ -4468,7 +4478,9 @@ app.post('/api/feedback/resolve', (req, res) => {
   const { dedupeKey, note } = req.body || {};
   if (!dedupeKey) return res.status(400).json({ error: 'dedupeKey is required.' });
   try {
-    const r = tickets.resolve(String(dedupeKey), { note: note ? String(note).slice(0, 300) : undefined });
+    const why = note ? String(note).slice(0, 300) : undefined;
+    let r = tickets.resolve(String(dedupeKey), { note: why });
+    if (!r.item) r = conditions.resolveAlias(tickets, String(dedupeKey), why);   // a key folded into a cond: ticket (fb-1798084984645)
     if (r.item) syncTicketTasks();
     res.json({ closed: !!r.item, item: r.item });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -4650,6 +4662,8 @@ const loop = require('./loop').create({ app, tickets, store: todoStore, upsertAu
 // Home "Needs your decision" card (fb-1797922119762): admin only on every route; answers a ticket, never deploys.
 require('./briefings').create({ isAlexReq: isAlexAdminReq }).mount(app);   // /briefings: past daily briefings, Alex only
 require('./decisions').create({ tickets, isAdminReq: isAlexAdminReq, sync: syncTicketTasks, generate: require('./decision-question').generatorFor() }).mount(app);   // questions written by Haiku: live checkout only
+// Outside feeds as self-closing conditions: POST/GET /api/conditions, admins only (src/conditions.js, fb-1798084984645).
+conditions.routes({ conds: conditions.open(DATA_DIR), tickets, isAdminReq, sync: syncTicketTasks }).mount(app);
 // "Talk it over" on that card (fb-1798005618388): Sonnet through the Claude CLI with NO tools, MCP, settings or
 // saved session; one turn per call, the server resends the transcript. Only Alex's Save changes the ticket.
 const TALK_MODEL = 'sonnet';   // CLI alias: newest Sonnet

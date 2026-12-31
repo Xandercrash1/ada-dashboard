@@ -633,6 +633,8 @@ test('canBuild mirrors the nightly builder\'s buildable()', () => {
   assert.strictEqual(canBuild({ status: 'new', type: 'idea' }), false);
   assert.strictEqual(canBuild({ status: 'new', type: 'idea', stage: 'approved', sessionId: 's' }), false);
   assert.strictEqual(canBuild({ status: 'new', type: 'bug', dedupeKey: 'health:x' }), false);
+  assert.strictEqual(canBuild({ status: 'new', type: 'bug', dedupeKey: 'cond:303-home:fetch_alerts' }), false);   // like buildable(): never, even approved
+  assert.strictEqual(canBuild({ status: 'new', type: 'bug', stage: 'approved', dedupeKey: 'cond:303-home:fetch_alerts' }), false);
   assert.strictEqual(canBuild({ status: 'new', type: 'improvement', stage: 'approved', source: 'loop-big' }), true);
   assert.strictEqual(canBuild({ status: 'new', type: 'improvement', stage: 'proposed', source: 'loop-big' }), false);
   assert.strictEqual(canBuild({ status: 'new', type: 'improvement', stage: 'approved', source: 'loop-project' }), false);

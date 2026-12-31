@@ -93,7 +93,8 @@ function canBuild(t) {
   const key = String(t.dedupeKey || '');
   // An approved big idea goes to the large builder (plan in steps, asks Alex first if risky), not the VPS PM (Alex, 2026-12-24).
   if (t.source === 'loop-big' && t.stage !== 'approved') return false;
-  if (t.source === 'loop-project' || key.startsWith('health:') || key.startsWith('automation-dead:')) return false;
+  // cond: = an outside-feed outage; it closes itself when the feed recovers and is never built (fb-1798084984645).
+  if (t.source === 'loop-project' || key.startsWith('health:') || key.startsWith('automation-dead:') || key.startsWith('cond:')) return false;
   if (NOT_BUILDABLE_STAGES.includes(t.stage)) return false;
   if ((t.buildAttempts || 0) >= 2) return false;
   return t.type === 'bug' || t.stage === 'approved' || t.stage === 'failed';
@@ -104,6 +105,7 @@ function whyNotBuildable(t) {
   if (t.source === 'loop-project') return 'This one changes the loop itself, which the builder can\'t edit, so it goes to the VPS PM.';
   const key = String(t.dedupeKey || '');
   if (key.startsWith('health:') || key.startsWith('automation-dead:')) return 'This is a server or automation check, so it goes to the VPS PM.';
+  if (key.startsWith('cond:')) return 'This is an outside feed outage; it closes itself when the feed recovers.';
   if (t.needsAlex) return 'It\'s waiting on your answer first (the decision card).';
   if (t.sessionId) return 'An agent is already working on it.';
   if ((t.buildAttempts || 0) >= 2) return 'It has used both build tries, so it goes to the VPS PM.';
