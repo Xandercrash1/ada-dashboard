@@ -1094,7 +1094,9 @@ function taskPeople() {
   const names = (userStore ? userStore.list() : []).filter(u => !u.disabled).map(u => u.username);
   return [...new Set(['alex', ...names])].sort();
 }
-const taskView = (t) => t && ({ ...t, ...sharing.view(t), tags: [] });
+const choreBoard = require('./chore-board');   // the shared chore board on Home (fb-1798667828038)
+// Tags stay hidden (older ones were usernames); the chore board's tag is shown as a flag for the Tasks tab's Chore toggle.
+const taskView = (t) => t && ({ ...t, ...sharing.view(t), tags: [], chore: choreBoard.isChore(t) });
 
 // What a pages user may SAVE. Their pages are opened by Alex too, in his admin
 // session, and w.html is injected raw — so a pages user never stores HTML:
@@ -1158,6 +1160,7 @@ function authorizeRole(req, res, next) {
     return deny();
   }
   if (p === '/api/people' && m === 'GET') return next();
+  if (choreBoard.wallAllows(m, p)) return next();   // the chore board (fb-1798667828038): exactly its /api/chores paths; guests were refused above
   if (p === '/api/agenda' && m === 'GET') return next();   // the handler shows only events shared with this account
   if (p === '/api/agenda/events' && m === 'POST') return next();
   if (/^\/api\/agenda\/events\/[^/]+$/.test(p) && (m === 'PATCH' || m === 'DELETE')) return next();   // owner checked in the handler
@@ -4553,7 +4556,7 @@ app.post('/api/todo/tasks', (req, res) => {
     const newTask = {
       id: todoEngine.generateId(),
       ...task,
-      tags: [],
+      tags: choreBoard.withChoreTag([], req.body.chore === true),   // the Chore toggle (fb-1798667828038); other tags are never taken from the body
       owner: ownerName(req),
       sharedWith: shared.list,
       sourceFile: null, // API/CLI-created tasks have no vault provenance
@@ -4585,7 +4588,7 @@ app.patch('/api/todo/tasks/:id', (req, res) => {
         const waitsErr = require('./waits-for').check(tasks, tasks[idx].id, task.waitsFor);
         if (waitsErr) { result = { status: 400, body: { error: waitsErr, errors: [waitsErr] } }; return; }
       }
-      const next = { ...tasks[idx], ...task, tags: tasks[idx].tags || [] };
+      const next = { ...tasks[idx], ...task, tags: typeof req.body.chore === 'boolean' ? choreBoard.withChoreTag(tasks[idx].tags, req.body.chore) : (tasks[idx].tags || []) };
       const refused = sharing.change(req.user, next, req.body.sharedWith, taskPeople());
       if (refused) { result = { status: refused.status, body: { error: refused.error } }; return; }
       tasks[idx] = { ...next, updatedAt: new Date().toISOString() };
@@ -4718,6 +4721,17 @@ app.post('/api/todo/tasks/:id/complete', (req, res) => {
 // Home "Oldest overdue task" card (Alex only, 2026-11-27; src/overdue-review.js). Admin wall via authorizeRole (non-admins
 // never get past it) plus a second check here: only alex, or the loopback "system" admin that stands in for him.
 const overdueReview = require('./overdue-review').create({ dataDir: DATA_DIR, store: todoStore });
+// The shared chore board on Home (fb-1798667828038; src/chore-board.js): admin and 303 accounts. Claim, unclaim and
+// complete rewrite a chore's owner/sharedWith inside todoStore.withLock; complete goes through automation.completeLocked.
+const choreUsers = () => [...new Set(['alex', ...(userStore ? userStore.list() : []).filter(u => !u.disabled && ['admin', '303'].includes(u.role)).map(u => u.username)])];
+const choreApi = choreBoard.createApi({
+  store: todoStore, automation, validate: todoValidate, view: taskView, dataDir: DATA_DIR,
+  ownerName, roleOf: (req) => (isAdminReq(req) ? 'admin' : (req.user && req.user.role)),
+  nameOf: (name) => { const u = userStore && userStore.list().find(x => x.username === name); return (u && u.displayName) || name; },
+  users: choreUsers,
+});
+choreApi.mount(app);
+choreApi.startMidnightTimer();   // unref'd: never keeps the process alive
 const isAlexReq = (req) => !!req.user && (req.user.loopback === true || req.user.username === 'alex');
 app.get('/api/todo/overdue-review', (req, res) => {
   if (!isAdminReq(req) || !isAlexReq(req)) return res.status(403).json({ error: 'Not available for your account.' });

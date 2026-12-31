@@ -237,6 +237,137 @@ function create({ dataDir, store }) {
   return { file, read, write };
 }
 
+
+/** The chore board's role-wall entry (server.js authorizeRole): the exact /api/chores paths a 303 account may use. */
+function wallAllows(method, p) {
+  if (p === '/api/chores/board') return method === 'GET';
+  if (p === '/api/chores') return method === 'POST';
+  return method === 'POST' && /^\/api\/chores\/[^/]+\/(?:claim|unclaim|complete)$/.test(p);
+}
+const BOARD_ROLES = ['admin', '303'];
+
+/**
+ * The routes. deps: store (todo-store), automation (task-automation: completeLocked), validate (todo-validate),
+ * view (server's taskView), ownerName(req), roleOf(req), nameOf(username), users() (who gets picks at midnight),
+ * dataDir, clock. Every route runs inside store.withLock.
+ */
+function createApi({ store, automation, validate, view = (t) => t, ownerName, roleOf, nameOf = (x) => x, users = () => [], dataDir, clock = () => new Date() }) {
+  const file = create({ dataDir, store });
+  const todayNow = () => engine.todayString(clock());
+  const who = (req, res) => {
+    const user = ownerName(req);
+    if (!user || !BOARD_ROLES.includes(roleOf(req))) { res.status(403).json({ error: 'Not available for your account.' }); return null; }
+    return user;
+  };
+  // Reads the tasks and the board, brings them up to date for `user`, runs fn, saves whatever changed.
+  function session(user, fn) {
+    return store.withLock(() => {
+      const today = todayNow();
+      let tasks = store.readTasks();
+      const state = file.read(today);
+      const before = JSON.stringify(state);
+      let { tasksChanged, rolled } = refresh(state, tasks, user, today);
+      const ctx = { state, tasks, today, rolled, user, dirty: false };
+      if (tasksChanged) store.writeTasks(tasks);
+      const out = fn(ctx);
+      if (ctx.dirty) store.writeTasks(ctx.tasks);
+      if (ctx.reread) {   // completeLocked wrote the tasks itself: look again, so a claimed chore settles now
+        tasks = store.readTasks();
+        ({ tasksChanged, rolled } = refresh(state, tasks, user, today));
+        if (tasksChanged) store.writeTasks(tasks);
+      }
+      if (JSON.stringify(state) !== before) file.write(state);
+      return { out, board: boardFor(state, rolled, user, today) };
+    });
+  }
+  const send = (res, r) => {
+    if (r.out && r.out.error) return res.status(r.out.status || 400).json({ error: r.out.error, board: r.board });
+    res.status((r.out && r.out.status) || 200).json({ ...(r.out && r.out.body ? r.out.body : {}), board: r.board });
+  };
+  const fail = (res, e) => res.status(500).json({ error: e.message });
+
+  function mount(app) {
+    app.get('/api/chores/board', (req, res) => {
+      const user = who(req, res); if (!user) return;
+      try { res.json(session(user, () => null).board); } catch (e) { fail(res, e); }
+    });
+    app.post('/api/chores', (req, res) => {
+      const user = who(req, res); if (!user) return;
+      const b = req.body || {};
+      const { task, errors } = validate.normalizeTask(newChoreInput({ name: typeof b.name === 'string' ? b.name : '', dueDate: b.dueDate || null }), null);
+      if (errors) return res.status(400).json({ error: errors.join('; '), errors });
+      const nowIso = new Date().toISOString();
+      const t = { id: engine.generateId(), ...task, tags: [TAG], owner: NEW_CHORE_OWNER, sharedWith: NEW_CHORE_SHARED.slice(), sourceFile: null, createdAt: nowIso, updatedAt: nowIso };
+      try {
+        // Not added to anyone's picks today: picks never grow during the day. It joins the board tomorrow.
+        send(res, session(user, (ctx) => { ctx.tasks.push(t); ctx.dirty = true; return { status: 201, body: { task: view(t) } }; }));
+      } catch (e) { fail(res, e); }
+    });
+    app.post('/api/chores/:id/claim', (req, res) => {
+      const user = who(req, res); if (!user) return;
+      try {
+        send(res, session(user, (ctx) => {
+          const r = claim(ctx.state, ctx.tasks, user, req.params.id, ctx.today, nameOf);
+          if (r.ok) { ctx.dirty = true; ctx.rolled = engine.rollForward(ctx.tasks, ctx.today).tasks; }
+          return r;
+        }));
+      } catch (e) { fail(res, e); }
+    });
+    app.post('/api/chores/:id/unclaim', (req, res) => {
+      const user = who(req, res); if (!user) return;
+      try {
+        send(res, session(user, (ctx) => {
+          const r = unclaim(ctx.state, ctx.tasks, user, req.params.id);
+          if (r.ok) { ctx.dirty = true; ctx.reread = true; }
+          return r;
+        }));
+      } catch (e) { fail(res, e); }
+    });
+    app.post('/api/chores/:id/complete', (req, res) => {
+      const user = who(req, res); if (!user) return;
+      try {
+        send(res, session(user, (ctx) => {
+          const id = req.params.id;
+          const t = ctx.tasks.find(x => x.id === id);
+          if (!t || !canComplete(ctx.state, ctx.rolled, user, id, ctx.today)) {
+            const pa = ctx.state.prevAssign[id];
+            return pa && pa.by !== user ? err(409, `Already claimed by ${nameOf(pa.by)}.`) : err(409, 'That chore isn’t on your board any more.');
+          }
+          if (t.autoKind === 'deploy') return err(403, 'Deploy tasks are ticked on the Tasks tab.');
+          const r = automation.completeLocked(ctx.tasks, t);   // the one completion path: repeating chores roll forward as usual
+          if (r.status !== 200) return err(r.status, (r.body && r.body.error) || 'Could not complete that chore.');
+          ctx.reread = true;
+          return { ok: true };
+        }));
+      } catch (e) { fail(res, e); }
+    });
+  }
+
+  // Fresh picks at Eastern midnight for every chore-board user (the first load of a new day does the same if this missed).
+  let timer = null;
+  function rollAll() {
+    try {
+      store.withLock(() => {
+        const today = todayNow();
+        const tasks = store.readTasks();
+        const state = file.read(today);
+        const { tasksChanged } = settle(state, tasks, today);
+        if (tasksChanged) store.writeTasks(tasks);
+        rollDay(state, today);
+        const rolled = engine.rollForward(tasks, today).tasks;
+        for (const u of users()) { ensurePicks(state, rolled, u, today); prune(state, rolled, u, today); }
+        file.write(state);
+      });
+    } catch (e) { console.error('[chores] midnight picks failed (first load of the day picks instead):', e.message); }
+  }
+  function startMidnightTimer() {
+    const arm = () => { timer = setTimeout(() => { rollAll(); arm(); }, msToMidnight(clock())); if (timer.unref) timer.unref(); };
+    arm();
+    return () => clearTimeout(timer);
+  }
+  return { mount, rollAll, startMidnightTimer, file };
+}
+
 /** ms from `date` until the next Eastern midnight (plus a few seconds so todayString has turned). */
 function msToMidnight(date) {
   const d = date || new Date();
@@ -250,4 +381,4 @@ function msToMidnight(date) {
 }
 
 module.exports = { TAG, MAX_PICKS, isChore, isFor, pickFor, emptyState, normalize, settle, rollDay, ensurePicks, prune, refresh,
-  boardFor, claim, unclaim, canComplete, newChoreInput, withChoreTag, NEW_CHORE_OWNER, NEW_CHORE_SHARED, create, msToMidnight };
+  boardFor, claim, unclaim, canComplete, newChoreInput, withChoreTag, NEW_CHORE_OWNER, NEW_CHORE_SHARED, create, msToMidnight, wallAllows, BOARD_ROLES, createApi };
