@@ -1200,6 +1200,24 @@
           <input type="date" id="todo-backlog-added" class="w-full bg-black/20 border border-white/5 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
         </div>
 
+        <!-- Waits for (fb-1798517038232): pick an open task this one waits on (waitsFor), and how many weekdays after THIS task
+             is checked off the tasks waiting on it come back (releaseBusinessDays: the server keeps it on the task waited on,
+             src/waits-for.js). Both optional; "No wait" / blank clears them. Options are built with option elements and textContent. -->
+        <div id="todo-waits-wrap" class="space-y-2">
+          <div>
+            <label for="todo-waits-for" class="block text-xs font-semibold text-gray-300 mb-1">Waits for <span class="font-normal text-gray-500">(optional)</span></label>
+            <select id="todo-waits-for" onchange="todoWaitsHint()" class="w-full bg-black/20 border border-white/5 rounded-xl px-3 py-2 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
+              <option value="">No wait</option>
+            </select>
+            <p id="todo-waits-hint" class="text-[11px] text-gray-400 mt-1">Hidden from the day view until that task is checked off.</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <label for="todo-release-days" class="text-xs font-semibold text-gray-300">Days after</label>
+            <input type="number" id="todo-release-days" min="0" max="60" step="1" inputmode="numeric" placeholder="0" class="w-20 bg-black/20 border border-white/5 rounded-xl px-3 py-2 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
+            <span class="text-[11px] text-gray-400 flex-1 min-w-[10rem]">Tasks waiting on this one come back this many weekdays after it's checked off (blank = same day).</span>
+          </div>
+        </div>
+
         <div>
           <div class="flex items-center justify-between mb-1">
             <label class="block text-xs font-semibold text-gray-300">Notes (Markdown Supported)</label>
@@ -2487,6 +2505,7 @@
       document.getElementById('todo-backlog-fields').classList.toggle('hidden', type !== 'backlog');
       document.getElementById('todo-name').required = true;
       document.getElementById('todo-nextdue').required = (type === 'recurring');
+      todoWaitsHint();   // its "then ..." part depends on the type
     }
 
     function updateTodoFreqVisibility() {
@@ -2504,6 +2523,73 @@
       el.classList.remove('hidden');
     }
 
+    // Waits for picker (fb-1798517038232). todoWaitsTasks is the list the picker was built from: todoAllTasks, or a fetched
+    // copy when the Tasks lists haven't been loaded yet (editing from Home's overdue card). todoWaitsOrig: what the form
+    // was filled with, and whether the task copy carried each field, so an edit never wipes a value it didn't know about.
+    let todoWaitsTasks = [];
+    let todoWaitsOrig = { waits: '', waitsKnown: true, rel: '', relKnown: true };
+    let todoWaitsFetch = null;
+
+    // Open tasks this one may wait for: not itself, not completed (completed tasks normally leave the list anyway).
+    function todoWaitsCandidates(selfId) {
+      return (todoWaitsTasks || [])
+        .filter(t => t && t.id && t.id !== selfId && !t.completed)
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    }
+
+    function populateTodoWaitsFor(selfId, selected) {
+      const sel = document.getElementById('todo-waits-for');
+      if (!sel) return;
+      while (sel.firstChild) sel.removeChild(sel.firstChild);
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = 'No wait';
+      sel.appendChild(none);
+      const list = todoWaitsCandidates(selfId);
+      for (const t of list) {
+        const o = document.createElement('option');
+        o.value = t.id;
+        o.textContent = (t.name || t.id) + (t.project ? ` (${t.project})` : '');
+        sel.appendChild(o);
+      }
+      // The current target isn't in the list (not loaded, or not visible to this user): keep it, so saving doesn't drop it.
+      if (selected && selected !== selfId && !list.some(t => t.id === selected)) {
+        const o = document.createElement('option');
+        o.value = selected;
+        o.textContent = `Another task (${selected})`;
+        sel.appendChild(o);
+      }
+      sel.value = selected || '';
+      todoWaitsHint();
+    }
+
+    function prepareTodoWaitsPicker(selfId, selected) {
+      todoWaitsTasks = todoAllTasks;
+      populateTodoWaitsFor(selfId, selected);
+      const token = todoWaitsFetch = {};
+      if (todoAllTasks.length) return;
+      todoApiFetch('/api/todo/tasks').then(r => {
+        if (todoWaitsFetch !== token || !r || !r.ok || !Array.isArray(r.data)) return;
+        todoWaitsTasks = r.data;
+        const sel = document.getElementById('todo-waits-for');
+        populateTodoWaitsFor(selfId, sel ? sel.value : selected);   // keep anything picked while it loaded
+      }).catch(() => { /* the picker keeps what it has */ });
+    }
+
+    function todoWaitsHint() {
+      const sel = document.getElementById('todo-waits-for');
+      const hint = document.getElementById('todo-waits-hint');
+      if (!sel || !hint) return;
+      if (!sel.value) { hint.textContent = 'Hidden from the day view until that task is checked off.'; return; }
+      const target = (todoWaitsTasks || []).find(t => t.id === sel.value);
+      const n = target ? (Number(target.releaseBusinessDays) || 0) : 0;
+      const name = target && target.name ? `"${target.name}"` : 'that task';
+      const after = document.getElementById('todo-type').value === 'recurring'
+        ? 'then back on its usual dates'
+        : (n ? `then due ${n} weekday${n === 1 ? '' : 's'} later` : 'then due that day');
+      hint.textContent = `Hidden from the day view until ${name} is checked off, ${after}.`;
+    }
+
     function openAddTodoModal() {
       todoEditingId = null;
       document.getElementById('todo-modal-title').innerHTML = '<i class="fa-solid fa-calendar-check text-indigo-400"></i> New TODO Task';
@@ -2517,6 +2603,9 @@
       document.getElementById('todo-nextdue').value = todayISO();
       document.getElementById('todo-scheduled-duedate').value = todayISO();
       renderTodoPeoplePicker(null);
+      prepareTodoWaitsPicker(null, '');
+      document.getElementById('todo-release-days').value = '';
+      todoWaitsOrig = { waits: '', waitsKnown: true, rel: '', relKnown: true };
       document.getElementById('add-todo-modal').classList.remove('hidden');
     }
 
@@ -2580,6 +2669,10 @@
       document.getElementById('todo-chore').checked = !!t.chore;
       document.getElementById('todo-chore').dataset.known = typeof t.chore === 'boolean' ? '1' : '';   // a task copy without the flag must not untag on save
       renderTodoPeoplePicker(t);
+      prepareTodoWaitsPicker(id, t.waitsFor || '');
+      const relBox = document.getElementById('todo-release-days');
+      relBox.value = Number.isInteger(t.releaseBusinessDays) ? String(t.releaseBusinessDays) : '';
+      todoWaitsOrig = { waits: t.waitsFor || '', waitsKnown: 'waitsFor' in t, rel: relBox.value, relKnown: 'releaseBusinessDays' in t };
       document.getElementById('add-todo-modal').classList.remove('hidden');
     }
 
@@ -2606,6 +2699,12 @@
       const editing = todoEditingId ? (todoAllTasks.find(x => x.id === todoEditingId) ||
         (todoView && [...(todoView.pastDue || []), ...(todoView.today || []), ...(todoView.upcoming || [])].find(x => x.id === todoEditingId))) : null;
       if (!editing || canShareItem(editing)) payload.sharedWith = todoPickedShares();
+      // Waits for (fb-1798517038232): "No wait" / a blank number are sent as null, so an edit clears them. Editing a task copy
+      // that didn't carry the field sends it only if it was changed, so an unknown value is never wiped.
+      const waitsVal = document.getElementById('todo-waits-for').value;
+      const relVal = document.getElementById('todo-release-days').value.trim();
+      if (!todoEditingId || todoWaitsOrig.waitsKnown || waitsVal !== todoWaitsOrig.waits) payload.waitsFor = waitsVal || null;
+      if (!todoEditingId || todoWaitsOrig.relKnown || relVal !== todoWaitsOrig.rel) payload.releaseBusinessDays = relVal === '' ? null : Number(relVal);
 
       // Per-type fields. The contract's JSON example (§2) shows only a
       // recurring row, so the scheduled/backlog date-field mapping below is
@@ -2637,7 +2736,11 @@
       if (!result.ok) {
         // Contract §1.3: validate-on-write, reject with a clear 400 — surface
         // that message rather than a generic failure.
-        todoFormError((result.data && result.data.error) || `Failed to save task (HTTP ${result.status || 0}).`);
+        const msg = (result.data && result.data.error) || `Failed to save task (HTTP ${result.status || 0}).`;
+        todoFormError(msg);
+        // A waits-for problem (waits-for.check: unknown task, a loop; or itself): put the cursor on the field it's about.
+        if (/releaseBusinessDays/.test(msg)) document.getElementById('todo-release-days').focus();
+        else if (/waitsFor|wait for itself/.test(msg)) document.getElementById('todo-waits-for').focus();
         return;
       }
 
